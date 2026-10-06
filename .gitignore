@@ -1,0 +1,14 @@
+# Secrets
+.env
+gemini_key.txt
+supabase_url.txt
+supabase_publishable_key.txt
+
+# Local runtime data
+*.db
+__pycache__/
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/

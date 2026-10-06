@@ -1,0 +1,7 @@
+Customer: ABC Manufacturing
+Invoice number: INV-2026-1042
+Invoice date: 2026-10-05
+Vendor: Bright Supplies Pvt Ltd
+Total amount: INR 148,500
+Due date: 2026-10-20
+Request: Extract invoice fields, flag anything uncertain, and create finance review tasks.
