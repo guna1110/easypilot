@@ -37,3 +37,14 @@ Invoice Intake -> demo_invoice.docx -> Run EasyPilot AI -> review -> Approve & C
 
 ## Important production note
 This is still an MVP. Do not use real confidential client documents until storage, access controls, retention, audit logging, backups, and deployment security are separately validated.
+
+
+## Universal Booking Engine (V1)
+The booking module supports workspace-managed appointments, reservations, events, rentals and consultations.
+1. Run `booking_schema.sql` in Supabase SQL Editor after the original schema (or run the updated full `supabase_schema.sql` on a new project).
+2. Sign in to EasyPilot, then open **Bookings**.
+3. Add each bookable service/resource (for example, Consultation, Room 101, Table A or Rental Car 2). Set its capacity and price.
+4. Create bookings with customer details, quantity and start/end times. Supabase checks overlapping bookings atomically against the resource capacity.
+5. Confirm, complete or cancel bookings from the workspace.
+
+V1 is a staff-managed booking system. Public self-service booking links, payment collection, calendar sync and automatic email/SMS reminders are not included yet. Continue to use test customer data until access, privacy, backups and deployment are reviewed.
