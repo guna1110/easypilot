@@ -126,8 +126,8 @@ function renderBookings(){
     const svc=x.ep_services||{};const state=String(x.status||'confirmed');
     const tone=state==='confirmed'||state==='completed'?'ok':state==='pending'?'warn':'neutral';
     let actions='';
-    if(state==='pending')actions+='<button class="btn secondary" onclick="updateBookingStatus('+Number(x.id)+',\\'confirmed\\')">Confirm</button> ';
-    if(state==='pending'||state==='confirmed')actions+='<button class="btn secondary" onclick="updateBookingStatus('+Number(x.id)+',\\'completed\\')">Complete</button> <button class="btn danger" onclick="updateBookingStatus('+Number(x.id)+',\\'cancelled\\')">Cancel</button>';
+    if(state==='pending')actions+='<button class="btn secondary" onclick="updateBookingStatus('+Number(x.id)+',\'confirmed\')">Confirm</button> ';
+    if(state==='pending'||state==='confirmed')actions+='<button class="btn secondary" onclick="updateBookingStatus('+Number(x.id)+',\'completed\')">Complete</button> <button class="btn danger" onclick="updateBookingStatus('+Number(x.id)+',\'cancelled\')">Cancel</button>';
     return '<div class="booking-item"><div class="row"><b>'+safe(svc.name||'Booking')+'</b><span class="pill '+tone+'">'+safe(state)+'</span></div><div>'+safe(x.customer_name)+'</div><div class="booking-meta"><span>'+new Date(x.starts_at).toLocaleString()+' – '+new Date(x.ends_at).toLocaleString()+'</span><span>Qty: '+safe(x.quantity)+'</span><span>'+money(x.price_total,svc.currency||'INR')+'</span></div><div class="small">'+safe(x.customer_email||'')+' '+safe(x.customer_phone||'')+'</div>'+(x.notes?'<div class="small">Notes: '+safe(x.notes)+'</div>':'')+(actions?'<div class="booking-actions">'+actions+'</div>':'')+'</div>'
   }).join(''):'<div class="empty">No bookings yet. Create your first booking above.</div>'
 }
