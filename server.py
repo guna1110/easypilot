@@ -1,9 +1,10 @@
 import base64
 import json
+import math
 import os
 import re
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
@@ -177,6 +178,118 @@ def approve_cloud(result,filename,token):
     if tasks: supa('ep_tasks',token,'POST',tasks,{'Prefer':'return=minimal'})
     return rid
 
+
+BOOKING_TYPES = {'appointment','reservation','event','rental','consultation','other'}
+BOOKING_STATUSES = {'pending','confirmed','cancelled','completed'}
+
+def require_cloud(token):
+    if not token:
+        raise PermissionError('Sign in to your EasyPilot workspace before managing bookings.')
+    if not (SUPABASE_URL and SUPABASE_KEY):
+        raise RuntimeError('Supabase is not configured.')
+
+def user_services(token):
+    return supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,created_at&order=name.asc', token)
+
+def user_bookings(token):
+    return supa('ep_bookings?select=id,service_id,customer_name,customer_email,customer_phone,starts_at,ends_at,quantity,price_total,status,notes,created_at,ep_services(name,booking_type,currency)&order=starts_at.desc&limit=500', token)
+
+def normalize_booking_datetime(value, label):
+    try:
+        dt = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+    except (TypeError, ValueError):
+        raise ValueError(label + ' must be a valid date and time.')
+    if dt.tzinfo is None:
+        raise ValueError(label + ' must include a timezone.')
+    return dt.astimezone(timezone.utc).isoformat()
+
+def create_service(body, token):
+    name = str(body.get('name', '')).strip()
+    booking_type = str(body.get('booking_type', 'appointment')).strip().lower()
+    description = str(body.get('description', '')).strip()
+    currency = str(body.get('currency', 'INR')).strip().upper()
+    try:
+        duration = int(body.get('duration_minutes', 60))
+        capacity = int(body.get('capacity', 1))
+        price = float(body.get('price', 0))
+    except (TypeError, ValueError):
+        raise ValueError('Duration, capacity and price must be valid numbers.')
+    if not name or len(name) > 120:
+        raise ValueError('Enter a service or resource name (maximum 120 characters).')
+    if booking_type not in BOOKING_TYPES:
+        raise ValueError('Choose a valid booking type.')
+    if len(description) > 1000:
+        raise ValueError('Description must be 1,000 characters or fewer.')
+    if duration < 1 or duration > 43200:
+        raise ValueError('Duration must be between 1 and 43,200 minutes.')
+    if capacity < 1 or capacity > 100000:
+        raise ValueError('Capacity must be between 1 and 100,000.')
+    if not math.isfinite(price) or price < 0 or price > 999999999:
+        raise ValueError('Price must be a valid non-negative amount.')
+    if not re.fullmatch(r'[A-Z]{3}', currency):
+        raise ValueError('Currency must be a three-letter code, such as INR or USD.')
+    rows = supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,created_at',
+                token, 'POST',
+                {'name':name,'booking_type':booking_type,'description':description,
+                 'duration_minutes':duration,'price':price,'currency':currency,'capacity':capacity},
+                {'Prefer':'return=representation'})
+    if not rows:
+        raise RuntimeError('Supabase did not return the new service.')
+    return rows[0]
+
+def create_booking(body, token):
+    try:
+        service_id = int(body.get('service_id'))
+        quantity = int(body.get('quantity', 1))
+    except (TypeError, ValueError):
+        raise ValueError('Choose a service and enter a valid quantity.')
+    customer_name = str(body.get('customer_name', '')).strip()
+    customer_email = str(body.get('customer_email', '')).strip()
+    customer_phone = str(body.get('customer_phone', '')).strip()
+    notes = str(body.get('notes', '')).strip()
+    starts_at = normalize_booking_datetime(body.get('starts_at'), 'Start')
+    ends_at = normalize_booking_datetime(body.get('ends_at'), 'End')
+    if not customer_name or len(customer_name) > 160:
+        raise ValueError('Customer name is required (maximum 160 characters).')
+    if len(customer_email) > 254 or (customer_email and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', customer_email)):
+        raise ValueError('Enter a valid customer email address.')
+    if len(customer_phone) > 40:
+        raise ValueError('Phone number must be 40 characters or fewer.')
+    if len(notes) > 2000:
+        raise ValueError('Notes must be 2,000 characters or fewer.')
+    if quantity < 1 or quantity > 100000:
+        raise ValueError('Quantity must be between 1 and 100,000.')
+    if datetime.fromisoformat(ends_at) <= datetime.fromisoformat(starts_at):
+        raise ValueError('End time must be after start time.')
+    created = supa('rpc/ep_create_booking', token, 'POST', {
+        'p_service_id':service_id,
+        'p_customer_name':customer_name,
+        'p_customer_email':customer_email or None,
+        'p_customer_phone':customer_phone or None,
+        'p_starts_at':starts_at,
+        'p_ends_at':ends_at,
+        'p_quantity':quantity,
+        'p_notes':notes or None
+    })
+    if not created:
+        raise RuntimeError('Supabase did not return the booking.')
+    return created
+
+def update_booking_status(body, token):
+    try:
+        booking_id = int(body.get('booking_id'))
+    except (TypeError, ValueError):
+        raise ValueError('A valid booking ID is required.')
+    status = str(body.get('status', '')).strip().lower()
+    if status not in BOOKING_STATUSES:
+        raise ValueError('Choose a valid booking status.')
+    result = supa('rpc/ep_update_booking_status', token, 'POST',
+                  {'p_booking_id':booking_id,'p_status':status})
+    if not result:
+        raise RuntimeError('Supabase did not return the updated booking.')
+    return result
+
+
 class Handler(SimpleHTTPRequestHandler):
     def send_json(self,status,payload):
         raw=json.dumps(payload,ensure_ascii=False).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(raw)
@@ -191,6 +304,12 @@ class Handler(SimpleHTTPRequestHandler):
                 if token and SUPABASE_URL and SUPABASE_KEY:
                     cloud=True; runs=user_runs(token)
                 self.send_json(200,{'ok':True,'cloud':cloud,'gemini':bool(API_KEY),'model':MODEL,'runs':len(runs)}); return
+            if path=='/api/services':
+                require_cloud(token)
+                self.send_json(200,{'ok':True,'services':user_services(token)}); return
+            if path=='/api/bookings':
+                require_cloud(token)
+                self.send_json(200,{'ok':True,'bookings':user_bookings(token)}); return
             if path=='/api/templates': self.send_json(200,{'ok':True,'templates':TEMPLATES}); return
             if path=='/api/runs':
                 data=user_runs(token) if token and SUPABASE_URL and SUPABASE_KEY else local_runs(); self.send_json(200,{'ok':True,'runs':data}); return
@@ -200,10 +319,20 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e: self.send_json(500,{'error':str(e)})
     def do_POST(self):
         path=self.path.split('?',1)[0]
-        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle'}
+        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status'}
         if path not in allowed: self.send_json(404,{'error':'Not found'}); return
         try:
             body=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()); token=token_from(self.headers)
+            if path in {'/api/services','/api/bookings','/api/bookings/status'}:
+                require_cloud(token)
+                if path=='/api/services':
+                    service=create_service(body,token)
+                    self.send_json(201,{'ok':True,'service':service}); return
+                if path=='/api/bookings':
+                    booking=create_booking(body,token)
+                    self.send_json(201,{'ok':True,'booking':booking}); return
+                booking=update_booking_status(body,token)
+                self.send_json(200,{'ok':True,'booking':booking}); return
             if path=='/api/approve':
                 result=body.get('analysis') or {}; filename=str(body.get('filename','Pasted text'))
                 if not result: raise RuntimeError('No analysis supplied for approval.')
