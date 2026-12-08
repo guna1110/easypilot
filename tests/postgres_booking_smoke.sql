@@ -223,21 +223,21 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
 insert into public.ep_support_tickets(subject,category,priority,message)
 values ('Support ownership test','general','normal','Test ticket belonging to user one.');
-do $
+do $support_test$
 begin
   if (select count(*) from public.ep_support_tickets where subject='Support ownership test') <> 1 then
     raise exception 'Support ticket owner could not read their own ticket.';
   end if;
 end
-$;
+$support_test$;
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',true);
-do $
+do $support_test$
 begin
   if exists (select 1 from public.ep_support_tickets where subject='Support ownership test') then
     raise exception 'Support ticket leaked across user accounts.';
   end if;
 end
-$;
+$support_test$;
 reset role;
 
 rollback;
