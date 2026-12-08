@@ -12,6 +12,7 @@ Apply these SQL files in the Supabase SQL Editor in order, if they have not alre
 6. `support_schema_v1.sql`
 7. `workspace_security_v1.sql`
 8. `booking_schema_v5.sql`
+9. `product_feedback_v1.sql`
 
 The workspace migration is additive and preserves existing `user_id` ownership for existing single-user workspaces. Booking self-service and duplicate-request protection are added by the subsequent `booking_schema_v5.sql` migration. It adds an owner-centric workspace membership table; invited users share the owner's existing data only while their membership is active. An inactive/revoked membership does not fall back to a personal workspace.
 
@@ -73,3 +74,10 @@ Staff replies are sent by email only when SMTP is configured in Render. If SMTP 
 - Perform a security review/penetration test before public-scale traffic.
 
 This guide documents application controls; it is not a claim of a penetration test, compliance certification, or guaranteed service availability.
+
+
+## Product feedback and public status
+
+The public `/status` page exposes application and Supabase availability checks without exposing credentials. AI and email indicators report whether the relevant server-side configuration exists; they do not run test completions or send test emails.
+
+Signed-in customers can submit general, bug, feature or experience feedback with an optional rating. RLS restricts customers to their own feedback history. Authorized support agents can review the latest 200 entries through the Staff Inbox. Apply `product_feedback_v1.sql` after `booking_schema_v5.sql`.
