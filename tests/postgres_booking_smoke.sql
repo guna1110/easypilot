@@ -122,6 +122,18 @@ begin
   set payment_provider='razorpay', razorpay_payment_link_id='plink_smoke_paid'
   where id=v_paid_booking_id;
 
+  begin
+    perform public.ep_process_payment_webhook(
+      'razorpay','evt_smoke_bad_amount','payment_link.paid','plink_smoke_paid',
+      v_paid_booking_id,'paid',49999,'INR',null
+    );
+    raise exception 'Payment amount mismatch was incorrectly accepted.';
+  exception when others then
+    if position('payment amount does not match' in lower(sqlerrm))=0 then
+      raise;
+    end if;
+  end;
+
   v_paid_result := public.ep_process_payment_webhook(
     'razorpay','evt_smoke_paid','payment_link.paid','plink_smoke_paid',
     v_paid_booking_id,'paid',50000,'INR',null
