@@ -118,10 +118,10 @@ begin
   end if;
 
   if p_payment_status='paid' then
-    if v_booking.status='pending' then
+    if v_booking.status in ('pending','confirmed','completed') then
       update public.ep_bookings
       set payment_status='paid',
-          status='confirmed',
+          status=case when status='pending' then 'confirmed' else status end,
           payment_review_required=false,
           stripe_payment_intent=case when p_provider='stripe' then p_payment_intent else stripe_payment_intent end
       where id=p_booking_id
@@ -129,7 +129,7 @@ begin
       v_subject := 'Booking payment received';
       v_body := 'Your payment was received and your booking is confirmed.';
     else
-      -- Do not resurrect a cancelled or completed booking and re-occupy capacity.
+      -- Do not resurrect a cancelled booking or re-occupy its released capacity.
       update public.ep_bookings
       set payment_status='paid',
           payment_review_required=true,
@@ -138,7 +138,7 @@ begin
       returning * into v_booking;
       v_review_required := true;
       v_subject := 'Payment received — booking needs review';
-      v_body := 'We received your payment, but the booking is no longer pending. Please contact the business to arrange confirmation or a refund.';
+      v_body := 'We received your payment, but the booking is no longer active. Please contact the business to arrange confirmation or a refund.';
     end if;
   elsif v_booking.status='pending' then
     update public.ep_bookings
