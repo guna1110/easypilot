@@ -29,6 +29,19 @@
 </div>
 <div id="publicConfirmation" class="public-status" style="display:none"></div>
 </div></section>
+<section id="customerManagePage" class="view">
+ <div class="public-shell">
+  <div class="public-head"><div class="brand" style="margin:0;color:white">Easy<span>Pilot</span></div><div id="manageBusinessName" class="small" style="color:#e1e2f0;margin-top:8px">Service provider</div><h1>Manage your booking</h1><p>Use this private link to review, cancel or reschedule your booking.</p></div>
+  <div id="customerManageMessage" class="notice" style="display:none"></div>
+  <div id="customerManageDetails" class="card">Loading booking details…</div>
+  <div id="customerManageActions" class="card section" style="display:none">
+   <div class="label">New date and start time</div><input id="manageBookingStart" type="datetime-local">
+   <div class="small section">The service duration is fixed. The end time is calculated automatically. Your request is checked against availability and the business cut-off policy.</div>
+   <div class="booking-actions"><button class="btn" onclick="submitCustomerBookingChange('reschedule')">Reschedule booking</button><button class="btn danger" onclick="submitCustomerBookingChange('cancel')">Cancel booking</button></div>
+  </div>
+  <div id="customerManageNewLink" class="notice section" style="display:none"></div>
+ </div>
+</section>
 <section id="bookings" class="view">
 <div class="top"><div><h1>Universal Bookings</h1><div class="sub">Manage appointments, reservations, events, rentals and consultations from one workspace.</div></div><button class="btn secondary" onclick="loadBookings()">Refresh bookings</button></div>
 <div id="bookingAuthNotice" class="notice">Sign in to your EasyPilot cloud workspace to manage bookings. Your booking records are private to your workspace.</div>
@@ -53,6 +66,7 @@
 <div class="two section"><div><div class="label">Booking type</div><select id="serviceType"><option value="appointment">Appointment</option><option value="reservation">Reservation</option><option value="event">Event</option><option value="rental">Rental</option><option value="consultation">Consultation</option><option value="other">Other</option></select></div><div><div class="label">Default duration (minutes)</div><input id="serviceDuration" type="number" min="1" max="43200" value="60"></div></div>
 <div class="two section"><div><div class="label">Price per unit</div><input id="servicePrice" type="number" min="0" step="0.01" value="0"></div><div><div class="label">Currency</div><input id="serviceCurrency" maxlength="3" value="INR"></div></div>
 <div class="two section"><div><div class="label">Capacity per time range</div><input id="serviceCapacity" type="number" min="1" max="100000" value="1"></div><div><div class="label">Description (optional)</div><input id="serviceDescription" maxlength="1000" placeholder="Short description"></div></div>
+<div class="two section"><div><div class="label">Cancellation cut-off (minutes before start)</div><input id="serviceCancellationCutoff" type="number" min="0" max="43200" value="1440"></div><div><div class="label">Rescheduling cut-off (minutes before start)</div><input id="serviceRescheduleCutoff" type="number" min="0" max="43200" value="1440"></div></div>
 <div class="check"><label><input id="servicePublicEnabled" type="checkbox" style="width:auto;margin-right:7px"> Enable public customer booking page</label></div><div class="section"><button class="btn" onclick="saveService()">Save service / resource</button></div>
 </div>
 <div class="card"><h3 style="margin-top:0">2. Create a booking</h3>
