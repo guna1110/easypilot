@@ -459,7 +459,7 @@ def invite_workspace_member(body, token):
     require_workspace_manager(actor)
     email=str(body.get('email','')).strip().lower()
     role=str(body.get('role','staff')).strip().lower()
-    if not re.fullmatch(r'[^@\\s]+@[^@\\s]+\\.[^@\\s]+',email) or len(email)>254:
+    if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',email) or len(email)>254:
         raise ValueError('Enter a valid member email address.')
     if role not in {'manager','staff','read_only'}:
         raise ValueError('Choose manager, staff or read-only.')
@@ -507,7 +507,7 @@ def update_workspace_member(body, token):
     existing=rows[0]
     if actor['role']=='manager' and (existing['role']=='manager' or role=='manager'):
         raise PermissionError('Managers cannot change another manager or grant manager access.')
-    update={'status':status,'updated_at':datetime.now(timezone.utc).isoformat()}
+    update={'status':status,'modified_by':actor['user_id'],'updated_at':datetime.now(timezone.utc).isoformat()}
     if role:
         update['role']=role
     changed=supa_admin(
@@ -1102,7 +1102,7 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('X-Frame-Options','DENY')
         self.send_header('Referrer-Policy','strict-origin-when-cross-origin')
         self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()')
-        self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co; form-action 'self' https://checkout.stripe.com; base-uri 'self'; frame-ancestors 'none'; object-src 'none'")
+        self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co https://challenges.cloudflare.com; frame-src 'self' https://challenges.cloudflare.com; form-action 'self' https://checkout.stripe.com; base-uri 'self'; frame-ancestors 'none'; object-src 'none'")
         super().end_headers()
     def send_json(self,status,payload):
         raw=json.dumps(payload,ensure_ascii=False).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(raw)
