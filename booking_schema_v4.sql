@@ -32,6 +32,8 @@ create or replace function public.ep_process_payment_webhook(
   p_external_id text,
   p_booking_id bigint,
   p_payment_status text,
+  p_amount_minor bigint,
+  p_currency text,
   p_payment_intent text default null
 ) returns jsonb
 language plpgsql
@@ -46,6 +48,8 @@ declare
   v_subject text;
   v_body text;
   v_payment_provider text;
+  v_service_currency text;
+  v_expected_minor bigint;
 begin
   if p_provider not in ('stripe','razorpay') then
     raise exception 'Unsupported payment provider.';
@@ -97,6 +101,20 @@ begin
 
   if not found then
     raise exception 'No matching EasyPilot booking exists for this payment event.';
+  end if;
+
+  if p_payment_status='paid' then
+    select currency into v_service_currency from public.ep_services where id=v_booking.service_id;
+    if upper(coalesce(p_currency,'')) <> upper(coalesce(v_service_currency,'')) then
+      raise exception 'Payment currency does not match the booking currency.';
+    end if;
+    v_expected_minor := round(v_booking.price_total *
+      case when lower(v_service_currency) in
+        ('bif','clp','djf','gnf','jpy','kmf','krw','mga','pyg','rwf','ugx','vnd','vuv','xaf','xof','xpf')
+      then 1 else 100 end)::bigint;
+    if p_amount_minor is null or p_amount_minor <> v_expected_minor then
+      raise exception 'Payment amount does not match the booking total.';
+    end if;
   end if;
 
   if p_payment_status='paid' then
@@ -229,9 +247,9 @@ begin
 end;
 $$;
 
-revoke all on function public.ep_process_payment_webhook(text,text,text,text,bigint,text,text) from public, anon, authenticated;
+revoke all on function public.ep_process_payment_webhook(text,text,text,text,bigint,text,bigint,text,text) from public, anon, authenticated;
 revoke all on function public.ep_claim_payment_notification() from public, anon, authenticated;
 revoke all on function public.ep_finish_payment_notification(bigint,boolean,text) from public, anon, authenticated;
-grant execute on function public.ep_process_payment_webhook(text,text,text,text,bigint,text,text) to service_role;
+grant execute on function public.ep_process_payment_webhook(text,text,text,text,bigint,text,bigint,text,text) to service_role;
 grant execute on function public.ep_claim_payment_notification() to service_role;
 grant execute on function public.ep_finish_payment_notification(bigint,boolean,text) to service_role;
