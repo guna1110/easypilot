@@ -43,7 +43,7 @@
 <div class="row"><div><h3 style="margin:0">Business profile</h3><div class="small">These details appear on customer-facing booking pages.</div></div><span class="pill neutral">Setup</span></div>
 <div class="two section"><div><div class="label">Business / clinic / venue name</div><input id="businessName" maxlength="160" placeholder="Your business name"></div><div><div class="label">Support email</div><input id="businessEmail" maxlength="254" type="email" placeholder="support@example.com"></div></div>
 <div class="two section"><div><div class="label">Support phone</div><input id="businessPhone" maxlength="40" placeholder="+91..."></div><div><div class="label">Website URL</div><input id="businessWebsite" type="url" placeholder="https://example.com"></div></div>
-<div class="two section"><div><div class="label">Privacy notice URL (HTTPS)</div><input id="businessPrivacyUrl" type="url" placeholder="https://example.com/privacy"></div><div><div class="label">Terms / cancellation URL (HTTPS)</div><input id="businessTermsUrl" type="url" placeholder="https://example.com/terms"></div></div>
+<div class="two section"><div><div class="label">Privacy notice URL (HTTPS)</div><input id="businessPrivacyUrl" type="url" placeholder="https://example.com/privacy"></div><div><div class="label">Terms / cancellation URL (HTTPS)</div><input id="businessTermsUrl" type="url" placeholder="https://example.com/terms"></div></div><div class="section"><div class="label">Privacy notice version</div><input id="businessPrivacyVersion" maxlength="32" value="v1" placeholder="v1"><div class="small">Change this whenever your published privacy notice materially changes.</div></div>
 <div class="section"><button class="btn" onclick="saveBusinessProfile()">Save business profile</button><span class="status" id="businessProfileStatus"></span></div>
 <div class="notice section">Use your real legal business identity and reviewed privacy/cancellation documents before sharing public booking links. Templates in GitHub docs are drafting aids, not legal advice.</div>
 </div>
@@ -196,7 +196,9 @@ setDefaultBookingTimes();
 function renderBookingIntegrations(c){
   const labels=[];
   labels.push('Email: '+(c.email_configured?'configured':'not configured'));
-  labels.push('Online payments: '+(c.stripe_configured?'configured':'not configured'));
+  labels.push('Razorpay: '+(c.razorpay_configured?'configured':'not configured'));
+  labels.push('Stripe: '+(c.stripe_configured?'configured':'not configured'));
+  labels.push('Default payment route: '+(c.payment_provider||'manual'));
   $('bookingIntegrationStatus').textContent=labels.join(' · ')+'. Email and payment settings are stored on the server, never in the browser.';
 }
 function renderBusinessProfile(p){
@@ -206,11 +208,12 @@ function renderBusinessProfile(p){
   $('businessWebsite').value=p.website_url||'';
   $('businessPrivacyUrl').value=p.privacy_policy_url||'';
   $('businessTermsUrl').value=p.terms_url||'';
+  $('businessPrivacyVersion').value=p.privacy_notice_version||'v1';
   $('businessProfileStatus').textContent=p.business_name?'Profile saved.':'Complete your business profile before sharing booking links.';
 }
 async function saveBusinessProfile(){
   if(!bookingAuthRequired())return;
-  const payload={business_name:$('businessName').value.trim(),support_email:$('businessEmail').value.trim(),support_phone:$('businessPhone').value.trim(),website_url:$('businessWebsite').value.trim(),privacy_policy_url:$('businessPrivacyUrl').value.trim(),terms_url:$('businessTermsUrl').value.trim()};
+  const payload={business_name:$('businessName').value.trim(),support_email:$('businessEmail').value.trim(),support_phone:$('businessPhone').value.trim(),website_url:$('businessWebsite').value.trim(),privacy_policy_url:$('businessPrivacyUrl').value.trim(),terms_url:$('businessTermsUrl').value.trim(),privacy_notice_version:$('businessPrivacyVersion').value.trim()};
   try{
     const d=await api('/api/business-profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     renderBusinessProfile(d.profile||{});toast('Business profile saved.');await loadBookings()
@@ -234,7 +237,7 @@ async function copyBookingLink(token){
   try{await navigator.clipboard.writeText(url);toast('Customer booking link copied.')}
   catch(e){prompt('Copy this customer booking link:',url)}
 }
-let publicService=null, publicToken=null;
+let publicService=null, publicToken=null, publicPrivacyVersion='v1';
 function setPublicStartDefault(){
   const d=new Date();d.setDate(d.getDate()+1);d.setHours(10,0,0,0);
   $('publicStart').value=localDateTimeValue(d);
@@ -267,6 +270,7 @@ async function showPublicBooking(token){
     if(publicService.website_url)legalLinks.push('<a style="color:#fff" href="'+safe(publicService.website_url)+'" target="_blank" rel="noopener">Website</a>');
     $('publicLegalLinks').innerHTML=legalLinks.join(' · ');
     $('publicPrivacyAck').checked=false;
+    publicPrivacyVersion=publicService.privacy_notice_version||'v1';
     $('publicServiceDescription').textContent=(publicService.description||publicService.booking_type+' booking')+' · '+publicService.duration_minutes+' minutes';
     $('publicDuration').value=publicService.duration_minutes+' minutes';
     $('publicQuantity').max=publicService.capacity;
@@ -284,7 +288,7 @@ async function submitPublicBooking(){
   if(!$('publicStart').value||Number.isNaN(start.getTime())){toast('Choose a valid date and time.');return}
   const end=new Date(start.getTime()+Number(publicService.duration_minutes)*60000);
   if(!$('publicPrivacyAck').checked){toast('Please acknowledge the privacy notice.');return}
-  const payload={token:publicToken,customer_name:$('publicCustomerName').value.trim(),customer_email:$('publicCustomerEmail').value.trim(),customer_phone:$('publicCustomerPhone').value.trim(),starts_at:start.toISOString(),ends_at:end.toISOString(),quantity:Number($('publicQuantity').value||1),notes:$('publicNotes').value.trim(),privacy_notice_version:'2026-12-08-v1',privacy_acknowledged:true};
+  const payload={token:publicToken,customer_name:$('publicCustomerName').value.trim(),customer_email:$('publicCustomerEmail').value.trim(),customer_phone:$('publicCustomerPhone').value.trim(),starts_at:start.toISOString(),ends_at:end.toISOString(),quantity:Number($('publicQuantity').value||1),notes:$('publicNotes').value.trim(),privacy_notice_version:publicPrivacyVersion,privacy_acknowledged:true};
   const button=$('publicSubmit');button.disabled=true;button.textContent='Submitting…';
   try{
     const response=await fetch('/api/public/bookings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
