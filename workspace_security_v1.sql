@@ -309,7 +309,7 @@ create index if not exists ep_audit_log_owner_time_idx
 alter table public.ep_audit_log enable row level security;
 revoke all on public.ep_audit_log from public, anon;
 grant select on public.ep_audit_log to authenticated;
-grant select, insert, update, delete on public.ep_audit_log to service_role;
+grant select on public.ep_audit_log to service_role;
 create policy "workspace owners and managers read audit log" on public.ep_audit_log
   for select to authenticated
   using (owner_user_id = public.ep_current_workspace_owner_id()
