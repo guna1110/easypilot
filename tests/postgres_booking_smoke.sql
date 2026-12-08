@@ -66,7 +66,7 @@ begin
 
   v_result := public.ep_create_public_booking(
     v_public_token, 'Public Customer', 'public@example.com', null,
-    v_start, v_start + interval '30 minutes', 1, null, 'v1', true, repeat('3',64), repeat('e',64), repeat('f',64), repeat('2',64), repeat('c',64), repeat('d',64), repeat('1',64), repeat('a',64), repeat('b',64)
+    v_start, v_start + interval '30 minutes', 1, null, 'v1', true, repeat('9',64), repeat('a',64), repeat('b',64), repeat('3',64), repeat('e',64), repeat('f',64)
   );
 
   if v_result->>'status' <> 'pending' then
@@ -80,7 +80,7 @@ begin
   begin
     perform public.ep_create_public_booking(
       v_public_token, 'Second Public Customer', 'second@example.com', null,
-      v_start, v_start + interval '30 minutes', 1, null, 'v1', true
+      v_start, v_start + interval '30 minutes', 1, null, 'v1', true, repeat('6',64), repeat('7',64), repeat('8',64)
     );
     raise exception 'Public capacity smoke test failed: an overbooking was accepted.';
   exception when others then
