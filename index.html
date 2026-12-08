@@ -180,7 +180,7 @@ async function signIn(){if(!supabaseClient)return;const email=$('authEmail').val
 async function signOut(){if(supabaseClient)await supabaseClient.auth.signOut();session=null;refreshProfile();refreshAll();toast('Signed out.')}
 function showAuthMsg(t){$('authMsg').style.display='block';$('authMsg').textContent=t}
 async function refreshAll(){await refreshStats();await loadHistory();await loadTasks();await loadRecords();await loadBookings();await loadWorkspaceSecurity()}
-async function init(){try{const d=await api('/api/templates');$('templateGrid').innerHTML=d.templates.map(t=>`<div class="card template" onclick="startTemplate('${safe(t.id)}')"><div class="row"><h3 style="margin:0">${safe(t.name)}</h3><span class="pill ok">${safe(t.vertical)}</span></div><p class="muted">${safe(t.description)}</p><div class="small">Fields: ${safe(t.fields.join(', '))}</div></div>`).join('');$('templateSelect').innerHTML=d.templates.map(t=>`<option value="${safe(t.id)}">${safe(t.name)}</option>`).join('');await initCloud();const publicToken=new URLSearchParams(location.search).get('book');if(publicToken){await showPublicBooking(publicToken);return}startTemplate('invoice_intake');await refreshAll();const h=await api('/api/health');renderHealth(h)}catch(e){$('health').textContent=e.message}}
+async function init(){try{const d=await api('/api/templates');$('templateGrid').innerHTML=d.templates.map(t=>`<div class="card template" onclick="startTemplate('${safe(t.id)}')"><div class="row"><h3 style="margin:0">${safe(t.name)}</h3><span class="pill ok">${safe(t.vertical)}</span></div><p class="muted">${safe(t.description)}</p><div class="small">Fields: ${safe(t.fields.join(', '))}</div></div>`).join('');$('templateSelect').innerHTML=d.templates.map(t=>`<option value="${safe(t.id)}">${safe(t.name)}</option>`).join('');await initCloud();const params=new URLSearchParams(location.search),manageToken=params.get('manage'),publicToken=params.get('book');if(manageToken){await showCustomerManage(manageToken);return}if(publicToken){await showPublicBooking(publicToken);return}startTemplate('invoice_intake');await refreshAll();const h=await api('/api/health');renderHealth(h)}catch(e){$('health').textContent=e.message}}
 function renderHealth(h){$('health').innerHTML=`Gemini: <b>${h.gemini?'configured':'missing'}</b><br>Model: <b>${safe(h.model)}</b><br>Mode: <b>${h.cloud?'Cloud workspace':'Local workspace'}</b><br>Saved runs visible: <b>${h.runs}</b><br>Shared rate limiter: <b>${h.shared_rate_limit?'server key present':'not configured'}</b><br>Turnstile: <b>${h.turnstile?'configured':'not configured'}</b>`}
 function startTemplate(id){show('run');$('templateSelect').value=id;loadDemo()}
 function loadDemo(){const id=$('templateSelect').value;$('aiInput').value=templatesData[id]||'';toast('Demo input loaded.')}
@@ -502,6 +502,82 @@ async function requestWorkspaceDeletion(){
  catch(e){$('privacyRequestStatus').textContent=e.message;toast(e.message)}
 }
 
+let customerManageToken='',customerManageData=null;
+function showManageView(){
+ document.body.classList.add('public-mode');
+ document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+ $('customerManagePage').classList.add('active');
+}
+async function showCustomerManage(token){
+ customerManageToken=String(token||'');
+ showManageView();
+ $('customerManageDetails').textContent='Loading booking details…';
+ $('customerManageActions').style.display='none';
+ $('customerManageMessage').style.display='none';
+ try{
+  const response=await fetch('/api/customer/booking?token='+encodeURIComponent(customerManageToken));
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||'This booking-management link is unavailable.');
+  customerManageData=data.booking;
+  const b=customerManageData;
+  $('manageBusinessName').textContent=b.business_name||'Service provider';
+  $('customerManageDetails').innerHTML=
+   '<div class="row"><b>'+safe(b.service_name||'Booking')+'</b><span class="pill '+(b.status==='confirmed'?'ok':b.status==='pending'?'warn':'neutral')+'">'+safe(b.status)+'</span></div>'+
+   '<div class="section">Booking reference: <b>#'+safe(b.booking_reference)+'</b></div>'+
+   '<div class="fieldrow"><span>Start</span><b>'+safe(new Date(b.starts_at).toLocaleString())+'</b></div>'+
+   '<div class="fieldrow"><span>End</span><b>'+safe(new Date(b.ends_at).toLocaleString())+'</b></div>'+
+   '<div class="fieldrow"><span>Quantity</span><b>'+safe(b.quantity)+'</b></div>'+
+   '<div class="fieldrow"><span>Total</span><b>'+safe(money(b.price_total,b.currency))+'</b></div>'+
+   '<div class="fieldrow"><span>Payment status</span><b>'+safe(b.payment_status||'not_required')+'</b></div>'+
+   (b.payment_review_required?'<div class="notice section">Your payment was received but the booking requires business review. Contact the business before assuming a refund has been issued.</div>':'')+
+   '<div class="small section">This private management link expires '+safe(new Date(b.management_expires_at).toLocaleString())+'. It is personal to this booking. Do not share it with anyone else.</div>'+
+   (b.business_support_email?'<div class="small section">Need help? <a href="mailto:'+safe(b.business_support_email)+'">'+safe(b.business_support_email)+'</a></div>':'');
+  const canManage=['pending','confirmed'].includes(String(b.status));
+  $('customerManageActions').style.display=canManage?'block':'none';
+  if(canManage)$('manageBookingStart').value=localDateTimeValue(new Date(b.starts_at));
+ }catch(e){
+  $('customerManageDetails').innerHTML='<div class="notice">'+safe(e.message)+'</div>';
+  $('customerManageActions').style.display='none';
+ }
+}
+async function submitCustomerBookingChange(action){
+ if(!customerManageToken||!customerManageData)return;
+ let payload={token:customerManageToken,action};
+ if(action==='reschedule'){
+  const startValue=$('manageBookingStart').value;
+  const start=new Date(startValue);
+  if(!startValue||Number.isNaN(start.getTime())){toast('Choose a valid new date and time.');return}
+  const end=new Date(start.getTime()+Number(customerManageData.duration_minutes)*60000);
+  payload.starts_at=start.toISOString();payload.ends_at=end.toISOString();
+ }
+ const buttons=$('customerManageActions').querySelectorAll('button');
+ buttons.forEach(b=>b.disabled=true);
+ try{
+  const response=await fetch('/api/customer/booking/manage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  const result=await response.json();
+  if(!response.ok)throw new Error(result.error||'Your booking could not be updated.');
+  const nextUrl=new URL(result.management_url,location.origin);
+  const nextToken=nextUrl.searchParams.get('manage');
+  if(nextToken){
+   customerManageToken=nextToken;
+   history.replaceState({},'',nextUrl.pathname+nextUrl.search);
+  }
+  $('customerManageMessage').style.display='block';
+  $('customerManageMessage').textContent='Your booking has been '+result.action+'. The previous management link has expired. Use the refreshed link below for any future changes.'+
+   (result.customer_notification_sent?' A confirmation email was sent.':'')+
+   (result.business_notification_sent?' The business was notified by email.':'');
+  $('customerManageNewLink').style.display='block';
+  $('customerManageNewLink').innerHTML='Your new private management link: <a href="'+safe(result.management_url)+'">Open updated booking link</a>';
+  await showCustomerManage(customerManageToken);
+  $('customerManageMessage').style.display='block';
+  $('customerManageMessage').textContent='Your booking has been '+result.action+'. The previous management link is no longer valid. Keep using the refreshed link in the address bar.'+
+   (result.customer_notification_sent?' A confirmation email was sent.':'')+
+   (result.business_notification_sent?' The business was notified by email.':'');
+  $('customerManageNewLink').style.display='block';
+  $('customerManageNewLink').innerHTML='Your new private management link: <a href="'+safe(result.management_url)+'">Open updated booking link</a>';
+ }catch(e){toast(e.message);$('customerManageMessage').style.display='block';$('customerManageMessage').textContent=e.message}
+ finally{buttons.forEach(b=>b.disabled=false)}
+}
 async function showPublicBooking(token){
   publicToken=token;
   document.body.classList.add('public-mode');
@@ -534,21 +610,48 @@ async function showPublicBooking(token){
     $('publicBookingForm').style.display='none';$('publicConfirmation').style.display='block';$('publicConfirmation').textContent=e.message
   }
 }
+function newPublicBookingIdempotencyKey(){
+ return (window.crypto&&crypto.randomUUID)?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return (c==='x'?r:(r&3|8)).toString(16)});
+}
 async function submitPublicBooking(){
   if(!publicService||!publicToken)return;
   const start=new Date($('publicStart').value);
   if(!$('publicStart').value||Number.isNaN(start.getTime())){toast('Choose a valid date and time.');return}
   const end=new Date(start.getTime()+Number(publicService.duration_minutes)*60000);
   if(!$('publicPrivacyAck').checked){toast('Please acknowledge the privacy notice.');return}
-  const payload={token:publicToken,customer_name:$('publicCustomerName').value.trim(),customer_email:$('publicCustomerEmail').value.trim(),customer_phone:$('publicCustomerPhone').value.trim(),starts_at:start.toISOString(),ends_at:end.toISOString(),quantity:Number($('publicQuantity').value||1),notes:$('publicNotes').value.trim(),privacy_notice_version:publicPrivacyVersion,privacy_acknowledged:true,captcha_token:window.easyPilotTurnstileToken||''};
+  const payload={
+   token:publicToken,customer_name:$('publicCustomerName').value.trim(),
+   customer_email:$('publicCustomerEmail').value.trim(),customer_phone:$('publicCustomerPhone').value.trim(),
+   starts_at:start.toISOString(),ends_at:end.toISOString(),quantity:Number($('publicQuantity').value||1),
+   notes:$('publicNotes').value.trim(),privacy_notice_version:publicPrivacyVersion,
+   privacy_acknowledged:true
+  };
+  const fingerprint=JSON.stringify(payload);
+  const storageKey='easypilot_booking_idempotency_'+publicToken;
+  let saved=null;
+  try{saved=JSON.parse(sessionStorage.getItem(storageKey)||'null')}catch(e){}
+  if(!saved||saved.fingerprint!==fingerprint){
+   saved={fingerprint,key:newPublicBookingIdempotencyKey()};
+   try{sessionStorage.setItem(storageKey,JSON.stringify(saved))}catch(e){}
+  }
+  payload.idempotency_key=saved.key;
+  payload.captcha_token=window.easyPilotTurnstileToken||'';
   const button=$('publicSubmit');button.disabled=true;button.textContent='Submitting…';
   try{
     const response=await fetch('/api/public/bookings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     const result=await response.json();if(!response.ok)throw new Error(result.error||'Could not create booking.');
+    try{sessionStorage.removeItem(storageKey)}catch(e){}
     if(result.checkout_url){location.href=result.checkout_url;return}
     $('publicBookingForm').style.display='none';$('publicConfirmation').style.display='block';
-    $('publicConfirmation').textContent='Request received. Reference #'+result.booking_reference+'. '+result.message+(result.email_sent?' A receipt email has been sent.':'');
-  }catch(e){toast(e.message);$('publicMessage').style.display='block';$('publicMessage').textContent=e.message}
+    $('publicConfirmation').innerHTML='Request received. Reference #'+safe(result.booking_reference)+'. '+safe(result.message)+
+      (result.email_sent?' A receipt email has been sent.':'')+
+      (result.business_email_sent?' The business has been notified.':'')+
+      (result.management_url?'<div class="section"><b>Save this private link to manage, cancel or reschedule your booking:</b><div class="section"><a href="'+safe(result.management_url)+'">Manage your booking</a></div><div class="small">This link expires after seven days and is replaced when you use it to make a change. Keep it private.</div></div>':'');
+  }catch(e){
+    toast(e.message);$('publicMessage').style.display='block';$('publicMessage').textContent=e.message;
+    if(turnstileWidgetId!==null&&window.turnstile){try{window.turnstile.reset(turnstileWidgetId)}catch(ignore){}}
+    window.easyPilotTurnstileToken='';
+  }
   finally{button.disabled=false;button.textContent='Request booking'}
 }
 $('publicStart').addEventListener('change',updatePublicEndHint);
