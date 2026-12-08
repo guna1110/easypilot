@@ -206,11 +206,19 @@ def user_runs(token): return supa('ep_runs?select=id,created_at,filename,categor
 def user_tasks(token): return supa('ep_tasks?select=id,run_id,task,priority,owner,done,created_at&order=created_at.desc&limit=200',token)
 
 def approve_cloud(result,filename,token):
-    owner_id=workspace_identity(token)['owner_user_id']
-    run=supa('ep_runs?select=id',token,'POST',{'user_id':owner_id,'filename':filename,'category':result.get('category',''),'customer':result.get('customer',''),'confidence':float(result.get('overall_confidence',0) or 0),'status':'Approved','summary':result.get('summary',''),'result_json':result}, {'Prefer':'return=representation'})
+    owner_id=workspace_owner_for_write(token)
+    run_payload={'filename':filename,'category':result.get('category',''),'customer':result.get('customer',''),
+                 'confidence':float(result.get('overall_confidence',0) or 0),'status':'Approved',
+                 'summary':result.get('summary',''),'result_json':result}
+    if owner_id:
+        run_payload['user_id']=owner_id
+    run=supa('ep_runs?select=id',token,'POST',run_payload, {'Prefer':'return=representation'})
     if not run: raise RuntimeError('Supabase did not return the new run id.')
     rid=run[0]['id']
-    tasks=[{'user_id':owner_id,'run_id':rid,'task':str(t.get('task','')),'priority':str(t.get('priority','Medium')),'owner':str(t.get('owner','Operations'))} for t in result.get('tasks',[]) if str(t.get('task','')).strip()]
+    tasks=[{'run_id':rid,'task':str(t.get('task','')),'priority':str(t.get('priority','Medium')),'owner':str(t.get('owner','Operations'))} for t in result.get('tasks',[]) if str(t.get('task','')).strip()]
+    if owner_id:
+        for task in tasks:
+            task['user_id']=owner_id
     if tasks: supa('ep_tasks',token,'POST',tasks,{'Prefer':'return=minimal'})
     return rid
 
@@ -269,11 +277,14 @@ def create_service(body, token):
         profile=user_business_profile(token)
         if not profile.get('business_name') or not profile.get('privacy_policy_url'):
             raise ValueError('Save your business name and an HTTPS privacy notice URL before enabling public bookings.')
+    service_payload={'name':name,'booking_type':booking_type,'description':description,
+                     'duration_minutes':duration,'price':price,'currency':currency,
+                     'capacity':capacity,'public_booking_enabled':public_enabled}
+    owner_id=workspace_owner_for_write(token)
+    if owner_id:
+        service_payload['user_id']=owner_id
     rows = supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,created_at',
-                token, 'POST',
-                {'user_id':workspace_identity(token)['owner_user_id'],'name':name,'booking_type':booking_type,'description':description,
-                 'duration_minutes':duration,'price':price,'currency':currency,'capacity':capacity,'public_booking_enabled':public_enabled},
-                {'Prefer':'return=representation'})
+                token, 'POST', service_payload, {'Prefer':'return=representation'})
     if not rows:
         raise RuntimeError('Supabase did not return the new service.')
     return rows[0]
@@ -398,11 +409,17 @@ def supa_auth_admin(path, method='POST', body=None):
         raise RuntimeError(f'Supabase Auth connection error: {e.reason}')
 
 
+def workspace_owner_for_write(token):
+    # Legacy single-user workspaces rely on auth.uid() defaults. Invited members
+    # need the admin credential to resolve the original workspace owner ID.
+    if not SUPABASE_SERVER_KEY:
+        return None
+    return workspace_identity(token)['owner_user_id']
+
+
 def workspace_identity(token):
     if not token:
         raise PermissionError('Sign in to manage workspace members and audit records.')
-    if not SUPABASE_SERVER_KEY:
-        raise RuntimeError('Workspace administration is not configured. Add SUPABASE_SECRET_KEY in Render.')
     req=Request(SUPABASE_URL+'/auth/v1/user',headers={
         'apikey':SUPABASE_KEY,'Authorization':'Bearer '+token
     })
@@ -415,6 +432,9 @@ def workspace_identity(token):
     email=str(identity.get('email','')).strip().lower()
     if not re.fullmatch(r'[0-9a-fA-F-]{36}',user_id) or not email:
         raise PermissionError('A verified Supabase account is required.')
+    if not SUPABASE_SERVER_KEY:
+        return {'user_id':user_id,'email':email,'owner_user_id':user_id,
+                'role':'owner','is_owner':True}
     try:
         rows=supa_admin(
             'ep_workspace_memberships?select=owner_user_id,member_user_id,email,role,status'
@@ -1049,7 +1069,6 @@ def save_business_profile(body, token):
     if len(phone)>40:
         raise ValueError('Support phone must be 40 characters or fewer.')
     profile={
-        'user_id':workspace_identity(token)['owner_user_id'],
         'business_name':name,
         'support_email':email or None,
         'support_phone':phone or None,
@@ -1060,6 +1079,9 @@ def save_business_profile(body, token):
     }
     if not re.fullmatch(r'[A-Za-z0-9._-]{1,32}',profile['privacy_notice_version']):
         raise ValueError('Privacy notice version must use 1–32 letters, numbers, dots, underscores or hyphens.')
+    owner_id=workspace_owner_for_write(token)
+    if owner_id:
+        profile['user_id']=owner_id
     rows=supa('ep_business_profiles?on_conflict=user_id&select=business_name,support_email,support_phone,website_url,privacy_policy_url,terms_url,privacy_notice_version,updated_at',
               token,'POST',profile,{'Prefer':'resolution=merge-duplicates,return=representation'})
     if not rows:
