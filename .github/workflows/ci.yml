@@ -50,7 +50,7 @@ jobs:
       - name: Apply all database migrations
         env:
           PGPASSWORD: postgres
-        run: psql -h localhost -U postgres -d easypilot -v ON_ERROR_STOP=1 -f supabase_schema.sql -f booking_schema.sql -f booking_schema_v2.sql -f booking_schema_v3.sql -f booking_schema_v4.sql -f support_schema_v1.sql -f workspace_security_v1.sql -f booking_schema_v5.sql -f booking_rpc_server_only_v1.sql -f product_feedback_v1.sql
+        run: psql -h localhost -U postgres -d easypilot -v ON_ERROR_STOP=1 -f supabase_schema.sql -f booking_schema.sql -f booking_schema_v2.sql -f booking_schema_v3.sql -f booking_schema_v4.sql -f support_schema_v1.sql -f workspace_security_v1.sql -f booking_schema_v5.sql -f booking_rpc_server_only_v1.sql -f product_feedback_v1.sql -f rpc_privilege_hardening_v1.sql
       - name: Test capacity, public bookings, cancellation and analytics
         env:
           PGPASSWORD: postgres
