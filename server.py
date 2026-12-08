@@ -712,31 +712,149 @@ def create_public_booking(body):
             'checkout_url':checkout_url,'email_sent':email_sent,
             'message':'Complete payment to confirm your booking.' if checkout_url else 'Your request is pending business confirmation.'}
 
+
+def user_business_profile(token):
+    rows=supa('ep_business_profiles?select=business_name,support_email,support_phone,website_url,privacy_policy_url,terms_url,updated_at',token)
+    return rows[0] if rows else {}
+
+def validate_optional_https_url(value, label):
+    value=str(value or '').strip()
+    if not value:
+        return None
+    if len(value)>500:
+        raise ValueError(label+' URL is too long.')
+    parsed=urlsplit(value)
+    if parsed.scheme!='https' or not parsed.netloc or parsed.username or parsed.password:
+        raise ValueError(label+' must be a valid HTTPS URL.')
+    return value
+
+def save_business_profile(body, token):
+    name=str(body.get('business_name','')).strip()
+    email=str(body.get('support_email','')).strip()
+    phone=str(body.get('support_phone','')).strip()
+    if len(name)<2 or len(name)>160:
+        raise ValueError('Business name must contain 2–160 characters.')
+    if email and (len(email)>254 or not re.fullmatch(r'[^@\\s]+@[^@\\s]+\\.[^@\\s]+',email)):
+        raise ValueError('Enter a valid support email address.')
+    if len(phone)>40:
+        raise ValueError('Support phone must be 40 characters or fewer.')
+    profile={
+        'business_name':name,
+        'support_email':email or None,
+        'support_phone':phone or None,
+        'website_url':validate_optional_https_url(body.get('website_url'),'Website'),
+        'privacy_policy_url':validate_optional_https_url(body.get('privacy_policy_url'),'Privacy policy'),
+        'terms_url':validate_optional_https_url(body.get('terms_url'),'Terms')
+    }
+    rows=supa('ep_business_profiles?on_conflict=user_id&select=business_name,support_email,support_phone,website_url,privacy_policy_url,terms_url,updated_at',
+              token,'POST',profile,{'Prefer':'resolution=merge-duplicates,return=representation'})
+    if not rows:
+        raise RuntimeError('Supabase did not return the saved business profile.')
+    return rows[0]
+
+
+
 def booking_analytics(token):
     return supa('rpc/ep_booking_analytics',token,'POST',{})
 
 
 
+RATE_LIMITS = {
+    '/api/public/service': (RATE_LIMIT_PUBLIC_LOOKUPS, RATE_LIMIT_WINDOW_SECONDS),
+    '/api/public/bookings': (RATE_LIMIT_PUBLIC_BOOKINGS, RATE_LIMIT_WINDOW_SECONDS),
+    '/api/analyze': (RATE_LIMIT_ANALYSIS, RATE_LIMIT_WINDOW_SECONDS),
+    '/api/analyze-file': (max(2, RATE_LIMIT_ANALYSIS // 2), RATE_LIMIT_WINDOW_SECONDS)
+}
+TRUST_PROXY_HEADERS = os.environ.get('TRUST_PROXY_HEADERS','false').lower() in {'1','true','yes'}
+
+def allow_request(client_ip, route):
+    limit=RATE_LIMITS.get(route)
+    if not limit:
+        return True, 0
+    maximum,window=limit
+    now=time.monotonic()
+    key=(client_ip,route)
+    with _RATE_LOCK:
+        hits=_RATE_HITS.setdefault(key,[])
+        hits[:]=[stamp for stamp in hits if now-stamp<window]
+        if len(hits)>=maximum:
+            return False,max(1,int(window-(now-hits[0])))
+        hits.append(now)
+        if len(_RATE_HITS)>10000:
+            cutoff=now-window
+            for old_key,stamps in list(_RATE_HITS.items()):
+                if not stamps or stamps[-1]<cutoff:
+                    _RATE_HITS.pop(old_key,None)
+    return True,0
+
+
+
 class Handler(SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('X-Frame-Options','DENY')
+        self.send_header('Referrer-Policy','strict-origin-when-cross-origin')
+        self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()')
+        self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co; form-action 'self' https://checkout.stripe.com; base-uri 'self'; frame-ancestors 'none'; object-src 'none'")
+        super().end_headers()
     def send_json(self,status,payload):
         raw=json.dumps(payload,ensure_ascii=False).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(raw)
+    def rate_limit(self,route):
+        client_ip=self.client_address[0]
+        if TRUST_PROXY_HEADERS:
+            forwarded=self.headers.get('X-Forwarded-For','')
+            if forwarded.strip():
+                client_ip=forwarded.split(',')[-1].strip() or client_ip
+        allowed,retry=allow_request(client_ip,route)
+        if not allowed:
+            self.send_response(429)
+            self.send_header('Retry-After',str(retry))
+            self.send_header('Content-Length','0')
+            self.end_headers()
+            return False
+        return True
+    def read_json_body(self,path):
+        try:
+            length=int(self.headers.get('Content-Length','0'))
+        except ValueError:
+            raise ValueError('Invalid request size.')
+        if length<0:
+            raise ValueError('Invalid request size.')
+        limits={
+            '/api/public/bookings':32768,
+            '/api/stripe/webhook':1024*1024,
+            '/api/razorpay/webhook':1024*1024,
+            '/api/analyze-file':MAX_REQUEST_BODY_BYTES,
+        }
+        limit=limits.get(path,1024*1024)
+        if length>limit:
+            self.send_json(413,{'error':'Request is larger than the allowed size.'})
+            return None
+        if length==0:
+            return b''
+        return self.rfile.read(length)
     def do_GET(self):
         path=self.path.split('?',1)[0]
         try:
             token=token_from(self.headers)
             if path=='/api/config':
-                self.send_json(200,{'ok':True,'supabase_configured':bool(SUPABASE_URL and SUPABASE_KEY),'supabase_url':SUPABASE_URL,'supabase_publishable_key':SUPABASE_KEY,'model':MODEL,'gemini_configured':bool(API_KEY),'email_configured':EMAIL_CONFIGURED,'stripe_configured':STRIPE_CONFIGURED}); return
+                self.send_json(200,{'ok':True,'supabase_configured':bool(SUPABASE_URL and SUPABASE_KEY),'supabase_url':SUPABASE_URL,'supabase_publishable_key':SUPABASE_KEY,'model':MODEL,'gemini_configured':bool(API_KEY),'email_configured':EMAIL_CONFIGURED,'stripe_configured':STRIPE_CONFIGURED,'razorpay_configured':RAZORPAY_CONFIGURED,'payment_provider':('razorpay' if RAZORPAY_CONFIGURED else ('stripe' if STRIPE_CONFIGURED else 'manual'))}); return
             if path=='/api/health':
                 cloud=False; runs=local_runs()
                 if token and SUPABASE_URL and SUPABASE_KEY:
                     cloud=True; runs=user_runs(token)
                 self.send_json(200,{'ok':True,'cloud':cloud,'gemini':bool(API_KEY),'model':MODEL,'runs':len(runs)}); return
+            if path=='/api/public/service' and not self.rate_limit('/api/public/service'):
+                return
             if path=='/api/public/service':
                 qs=parse_qs(urlsplit(self.path).query)
                 public_token=valid_public_token(qs.get('token',[''])[0])
                 service=supa_public('rpc/ep_get_public_service',{'p_public_token':public_token})
                 if not service: raise ValueError('This booking page is unavailable or disabled.')
                 self.send_json(200,{'ok':True,'service':service}); return
+            if path=='/api/business-profile':
+                require_cloud(token)
+                self.send_json(200,{'ok':True,'profile':user_business_profile(token)}); return
             if path=='/api/booking/analytics':
                 require_cloud(token)
                 self.send_json(200,{'ok':True,'analytics':booking_analytics(token)}); return
@@ -757,14 +875,26 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e: self.send_json(500,{'error':str(e)})
     def do_POST(self):
         path=self.path.split('?',1)[0]
-        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/stripe/webhook'}
+        if path in RATE_LIMITS and not self.rate_limit(path):
+            return
+        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/stripe/webhook','/api/razorpay/webhook','/api/business-profile'}
         if path not in allowed: self.send_json(404,{'error':'Not found'}); return
         try:
-            raw_body=self.rfile.read(int(self.headers.get('Content-Length','0')))
+            raw_body=self.read_json_body(path)
+            if raw_body is None:
+                return
+            if path=='/api/razorpay/webhook':
+                result=process_razorpay_webhook(raw_body,self.headers.get('X-Razorpay-Signature',''),
+                                                self.headers.get('X-Razorpay-Event-Id',''))
+                self.send_json(200,result); return
             if path=='/api/stripe/webhook':
                 result=process_stripe_webhook(raw_body,self.headers.get('Stripe-Signature',''))
                 self.send_json(200,result); return
             body=json.loads(raw_body.decode() or '{}'); token=token_from(self.headers)
+            if path=='/api/business-profile':
+                require_cloud(token)
+                profile=save_business_profile(body,token)
+                self.send_json(200,{'ok':True,'profile':profile}); return
             if path=='/api/public/bookings':
                 result=create_public_booking(body)
                 self.send_json(201,{'ok':True,**result}); return
@@ -811,8 +941,16 @@ class Handler(SimpleHTTPRequestHandler):
             text=str(body.get('text','')).strip();
             if not text: raise RuntimeError('No input text supplied.')
             self.send_json(200,{'ok':True,'analysis':analyze(text),'model':MODEL})
-        except Exception as e: self.send_json(500,{'error':str(e)})
-    def log_message(self,fmt,*args): print('[EasyPilot]',fmt%args)
+        except PermissionError as e: self.send_json(401,{'error':str(e)})
+        except ValueError as e: self.send_json(400,{'error':str(e)})
+        except Exception as e:
+            print('[EasyPilot] Request failed on '+path+': '+str(e)[:500])
+            self.send_json(500,{'error':str(e)[:500]})
+    def log_message(self,fmt,*args):
+        # Never log query strings; public booking tokens are carried there.
+        clean_path=urlsplit(self.path).path
+        print('[EasyPilot]',self.client_address[0],clean_path)
+
 
 os.chdir(ROOT)
 print(f'EasyPilot Customer v4 running on {HOST}:{PORT}')
