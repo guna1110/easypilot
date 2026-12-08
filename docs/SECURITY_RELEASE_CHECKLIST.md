@@ -3,9 +3,9 @@
 Use this checklist before moving from a supervised pilot to public customer traffic. A checked item should have evidence attached (test result, configuration record, signed agreement or runbook), not just an assumption.
 
 ## Identity, access and tenant isolation
-- [ ] Confirm Supabase row-level security is enabled for every business/customer table.
-- [ ] Test that one business user cannot read or modify another business's profile, services, bookings, tasks or workflow runs.
-- [ ] Add multi-user roles and least-privilege staff permissions before onboarding businesses with several employees.
+- [x] Add workspace-aware row-level security policies and least-privilege owner/manager/staff/read-only roles in `workspace_security_v1.sql` (production activation still requires applying the migration).
+- [x] Add PostgreSQL CI tests for cross-workspace reads, role-limited writes and booking RPC permissions.
+- [x] Add server-side team invitations, role changes and membership revocation (production activation still requires applying the migration).
 - [ ] Require MFA for business-owner and provider accounts where available.
 - [ ] Review account recovery, offboarding and support impersonation procedures.
 
@@ -19,8 +19,8 @@ Use this checklist before moving from a supervised pilot to public customer traf
 - [ ] Enable database backups and test restore.
 
 ## Public endpoint protections
-- [ ] Enable an edge WAF or distributed rate limiter before scaling. Current in-process limits reset on restart and are not shared by multiple application instances.
-- [ ] Add CAPTCHA or another bot/challenge mechanism to public booking forms.
+- [x] Add a shared Postgres-backed distributed rate-limiter RPC (production activation requires applying `workspace_security_v1.sql`; local in-process fallback is not multi-instance safe).
+- [x] Integrate Cloudflare Turnstile for public bookings (production activation requires site and secret keys in Render).
 - [ ] Monitor public booking failures and repeated attempts.
 - [ ] Test request-size limits and throttling through the deployed proxy.
 - [ ] Keep query strings and booking tokens out of access logs and analytics.
@@ -40,7 +40,8 @@ Use this checklist before moving from a supervised pilot to public customer traf
 - [ ] Publish a business-specific privacy notice and terms/cancellation policy.
 - [ ] Map data collected, database tables, AI requests, hosting, email and payment vendors.
 - [ ] Avoid collecting health/diagnostic information in the current booking notes field.
-- [ ] Define retention periods, deletion rules, backup expiry and support-access logging.
+- [ ] Define retention periods, deletion rules, and backup expiry with each business; privacy deletion requests are currently tracked for manual fulfilment.
+- [x] Add metadata-only audit triggers for runs, tasks, services, bookings, business profiles and workspace memberships.
 - [ ] Verify customer acknowledgement is stored with the correct privacy-notice version and timestamp.
 - [ ] Provide a customer contact route for access, correction, deletion and complaints.
 - [ ] Review cross-border processing, vendor agreements and applicable India privacy obligations with counsel.
@@ -58,19 +59,20 @@ Use this checklist before moving from a supervised pilot to public customer traf
 - [ ] Define support hours, escalation contact and incident process.
 - [ ] Agree on uptime and response expectations; do not advertise an SLA without monitoring and capacity evidence.
 - [ ] Set up billing, invoicing, tax/accounting and refunds with a qualified professional.
-- [ ] Define a customer offboarding and data export/deletion process.
+- [x] Add owner-only JSON workspace export and tracked deletion requests.
+- [ ] Define and test the end-to-end customer offboarding/deletion process across backups and external vendors.
 - [ ] Review the product exclusions in the commercial launch playbook.
 
 ## Known current MVP gaps
-- No multi-user roles or granular staff permissions.
-- No distributed rate limit/WAF or CAPTCHA built into the app.
-- No customer self-service cancellation/rescheduling.
-- No automated refunds or financial settlement reconciliation.
-- No calendar/roster integration or recurring availability rules.
-- No SMS/WhatsApp notifications.
-- No fully automated data subject request workflow or organisation-wide retention scheduler.
-- No independent penetration test or formal compliance certification.
 
+- Production Supabase migration `workspace_security_v1.sql` still needs to be applied to activate memberships, audit logs and shared database rate limits.
+- Turnstile requires matching production keys; otherwise CAPTCHA is not active.
+- Data deletion is a tracked request, not automated full erasure; vendor and backup retention requires manual handling.
+- Backup retention and a non-production restore drill have not been verified by this implementation.
+- No external WAF, independent penetration test, formal compliance certification, production-scale load test or uptime SLA.
+- No customer self-service booking cancellation/rescheduling.
+- No automated refunds, payment ledger, settlement reconciliation or chargeback workflow.
+- No calendar/roster integration, recurring availability, multi-location scheduling or SMS/WhatsApp notifications.
 
 ## V4 payment event reliability
 The latest release records payment state changes and webhook de-duplication atomically in PostgreSQL. Transactional customer emails are stored in a durable outbox and retried by a background worker. This is still not a full payment ledger or refund system; reconcile provider settlement reports against booking records and handle chargebacks/refunds through the provider dashboard.
