@@ -66,7 +66,7 @@ begin
 
   v_result := public.ep_create_public_booking(
     v_public_token, 'Public Customer', 'public@example.com', null,
-    v_start, v_start + interval '30 minutes', 1, null, 'v1', true
+    v_start, v_start + interval '30 minutes', 1, null, 'v1', true, repeat('3',64), repeat('e',64), repeat('f',64), repeat('2',64), repeat('c',64), repeat('d',64), repeat('1',64), repeat('a',64), repeat('b',64)
   );
 
   if v_result->>'status' <> 'pending' then
@@ -115,7 +115,7 @@ begin
 
   v_result := public.ep_create_public_booking(
     v_paid_token, 'Paid Customer', 'paid@example.com', null,
-    v_start + interval '1 hour', v_start + interval '1 hour 30 minutes', 1, null, 'v1', true
+    v_start + interval '1 hour', v_start + interval '1 hour 30 minutes', 1, null, 'v1', true, repeat('4',64), repeat('1',64), repeat('2',64)
   );
   v_paid_booking_id := (v_result->>'id')::bigint;
   update public.ep_bookings
@@ -171,7 +171,7 @@ begin
   -- A payment arriving after cancellation must not restore the booking slot.
   v_result := public.ep_create_public_booking(
     v_paid_token, 'Cancelled Paid Customer', 'cancelled@example.com', null,
-    v_start + interval '2 hours', v_start + interval '2 hours 30 minutes', 1, null, 'v1', true
+    v_start + interval '2 hours', v_start + interval '2 hours 30 minutes', 1, null, 'v1', true, repeat('5',64), repeat('3',64), repeat('4',64)
   );
   v_paid_booking_id := (v_result->>'id')::bigint;
   update public.ep_bookings
