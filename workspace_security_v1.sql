@@ -364,7 +364,8 @@ begin
   );
   if TG_OP = 'DELETE' then return OLD; else return NEW; end if;
 end;
-$;
+$$;
+
 revoke all on function public.ep_write_audit_record() from public, anon, authenticated;
 grant execute on function public.ep_write_audit_record() to service_role;
 
