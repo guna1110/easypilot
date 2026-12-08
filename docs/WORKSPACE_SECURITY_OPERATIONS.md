@@ -17,7 +17,7 @@ Apply these SQL files in the Supabase SQL Editor in order, if they have not alre
 
 The workspace migration is additive and preserves existing `user_id` ownership for existing single-user workspaces. Booking self-service and duplicate-request protection are added by the subsequent `booking_schema_v5.sql` migration. It adds an owner-centric workspace membership table; invited users share the owner's existing data only while their membership is active. An inactive/revoked membership does not fall back to a personal workspace.
 
-The workspace migration also replaces RLS policies and booking RPCs. It has been applied to the Easypilot production project, along with `booking_schema_v5.sql`. The application calls the booking-creation RPC through the server-only Supabase secret; `booking_rpc_server_only_v1.sql` removes direct `anon` and `authenticated` execute access so clients cannot bypass Turnstile or shared throttling. The GitHub PostgreSQL CI suite applies every migration from an empty database and runs the workspace isolation and booking self-service smoke tests.
+The workspace migration also replaces RLS policies and booking RPCs. The production project has all four follow-on migrations applied: `workspace_security_v1`, `booking_schema_v5`, `product_feedback_v1`, and `booking_rpc_server_only_v1`. The application calls the booking-creation RPC through the server-only Supabase secret; the final permission migration removes direct `anon` and `authenticated` execute access so clients cannot bypass Turnstile or shared throttling. The GitHub PostgreSQL CI suite applies every migration from an empty database and runs the workspace isolation and booking self-service smoke tests.
 
 ## Workspace roles
 
@@ -66,9 +66,7 @@ Staff replies are sent by email only when SMTP is configured in Render. If SMTP 
 
 ## Launch checks still required
 
-- Apply `booking_rpc_server_only_v1.sql` to production after the application release that calls the booking-creation RPC with the server-only secret.
-- Configure the remaining Turnstile keys in Render and verify valid and invalid challenge flows.
-- Configure Turnstile production keys and test both a valid challenge and an invalid/expired challenge.
+- Add `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` in Render, set `TURNSTILE_REQUIRED=true`, and test valid, invalid and expired challenges. These variables are not currently present on the service, so CAPTCHA is not yet active.
 - Configure SMTP and verify support/booking email delivery.
 - Configure and test Supabase backup retention and a restore drill in a non-production project.
 - Configure an external uptime/alerting destination and an incident owner.
@@ -82,4 +80,4 @@ This guide documents application controls; it is not a claim of a penetration te
 
 The public `/status` page exposes application and Supabase availability checks without exposing credentials. AI and email indicators report whether the relevant server-side configuration exists; they do not run test completions or send test emails.
 
-Signed-in customers can submit general, bug, feature or experience feedback with an optional rating. RLS restricts customers to their own feedback history. Authorized support agents can review the latest 200 entries through the Staff Inbox. Apply `product_feedback_v1.sql` after `booking_rpc_server_only_v1.sql`.
+Signed-in customers can submit general, bug, feature or experience feedback with an optional rating. RLS restricts customers to their own feedback history. Authorized support agents can review the latest 200 entries through the Staff Inbox. The production `product_feedback_v1` migration is applied; customer feedback RLS is active.
