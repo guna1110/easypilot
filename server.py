@@ -711,8 +711,10 @@ def verify_support_staff(token):
 def supa_admin(path, method='GET', body=None, extra=None):
     if not (SUPABASE_URL and SUPABASE_SERVER_KEY):
         raise RuntimeError('Staff support requires Supabase server credentials.')
-    headers = {'Content-Type':'application/json', 'apikey':SUPABASE_SERVER_KEY,
-               'Authorization':'Bearer '+SUPABASE_SERVER_KEY}
+    headers = {'Content-Type':'application/json', 'apikey':SUPABASE_SERVER_KEY}
+    # Legacy service-role keys are JWTs; modern sb_secret keys are API keys, not JWTs.
+    if SUPABASE_SERVER_KEY.startswith('eyJ'):
+        headers['Authorization'] = 'Bearer ' + SUPABASE_SERVER_KEY
     headers.update(extra or {})
     data = json.dumps(body).encode() if body is not None else None
     req = Request(SUPABASE_URL+'/rest/v1/'+path, data=data, method=method, headers=headers)
