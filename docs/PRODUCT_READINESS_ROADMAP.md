@@ -22,3 +22,6 @@
 - Apply support_schema_v1.sql in Supabase after booking_schema_v4.sql.
 - Deploy the branch only after CI passes and the pull request is reviewed.
 - Payments remain disabled until the separate payment release checklist is completed.
+
+
+CI validation includes a PostgreSQL smoke test confirming that authenticated customers cannot read another customer's support tickets.
