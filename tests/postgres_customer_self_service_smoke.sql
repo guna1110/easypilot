@@ -1,6 +1,5 @@
 -- Smoke tests for public booking idempotency and customer self-service.
 begin;
-set local role service_role;
 select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',true);
 
 do $$
@@ -131,8 +130,13 @@ begin
 
   -- Management RPCs and booking details are server-only.
   if has_function_privilege('anon','public.ep_get_customer_booking(text)','EXECUTE')
-     or has_function_privilege('authenticated','public.ep_manage_customer_booking(text,text,timestamp with time zone,timestamp with time zone,text)','EXECUTE') then
-    raise exception 'Customer management RPC permissions are too broad.';
+     or has_function_privilege('authenticated','public.ep_get_customer_booking(text)','EXECUTE')
+     or has_function_privilege('anon','public.ep_manage_customer_booking(text,text,timestamp with time zone,timestamp with time zone,text)','EXECUTE')
+     or has_function_privilege('authenticated','public.ep_manage_customer_booking(text,text,timestamp with time zone,timestamp with time zone,text)','EXECUTE')
+     or not has_function_privilege('service_role','public.ep_get_customer_booking(text)','EXECUTE')
+     or not has_function_privilege('service_role','public.ep_manage_customer_booking(text,text,timestamp with time zone,timestamp with time zone,text)','EXECUTE')
+     or not has_function_privilege('service_role','public.ep_create_public_booking(uuid,text,text,text,timestamp with time zone,timestamp with time zone,integer,text,text,boolean,text,text,text)','EXECUTE') then
+    raise exception 'Customer management or public booking RPC permissions are too broad or too narrow.';
   end if;
 end
 $$;
