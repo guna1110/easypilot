@@ -1352,7 +1352,7 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('X-Frame-Options','DENY')
         self.send_header('Referrer-Policy','strict-origin-when-cross-origin')
         self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()')
-        if urlsplit(self.path).path in {'/','/index.html'}:
+        if urlsplit(self.path).path in {'/','/index.html','/status','/status.html'}:
             self.send_header('Cache-Control','no-store')
         self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co https://challenges.cloudflare.com; frame-src 'self' https://challenges.cloudflare.com; form-action 'self' https://checkout.stripe.com; base-uri 'self'; frame-ancestors 'none'; object-src 'none'")
         super().end_headers()
@@ -1394,6 +1394,10 @@ class Handler(SimpleHTTPRequestHandler):
         return self.rfile.read(length)
     def do_GET(self):
         path=self.path.split('?',1)[0]
+        if path=='/status':
+            self.path='/status.html'
+            super().do_GET()
+            return
         try:
             token=token_from(self.headers)
             if path=='/api/status':
