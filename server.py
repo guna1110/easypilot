@@ -849,8 +849,19 @@ def process_razorpay_webhook(payload, signature, event_id):
     )
 
 
-def create_public_booking(body):
-    verify_turnstile(body.get('captcha_token',''))
+def _booking_manage_url(raw_token):
+    if not PUBLIC_APP_URL or not PUBLIC_APP_URL.startswith('https://'):
+        raise RuntimeError('PUBLIC_APP_URL must be set to the production HTTPS URL before issuing customer booking links.')
+    return PUBLIC_APP_URL+'/?manage='+raw_token
+
+
+def _booking_request_fingerprint(values):
+    canonical=json.dumps(values,sort_keys=True,separators=(',',':'),ensure_ascii=False)
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+
+def create_public_booking(body, remote_ip=''):
+    verify_turnstile(body.get('captcha_token',''),remote_ip)
 
     public_token=valid_public_token(body.get('token'))
     service=supa_public('rpc/ep_get_public_service',{'p_public_token':public_token})
@@ -873,8 +884,11 @@ def create_public_booking(body):
         raise ValueError('Enter a valid email address.')
     if len(customer_phone)>40 or len(notes)>2000:
         raise ValueError('Phone or notes field is too long.')
-    try: quantity=int(body.get('quantity',1))
-    except (TypeError,ValueError): raise ValueError('Quantity must be a whole number.')
+    try:
+        quantity=int(body.get('quantity',1))
+        idempotency_key=str(uuid.UUID(str(body.get('idempotency_key',''))))
+    except (TypeError,ValueError):
+        raise ValueError('A valid booking request key and quantity are required.')
     starts_at=normalize_booking_datetime(body.get('starts_at'),'Start')
     ends_at=normalize_booking_datetime(body.get('ends_at'),'End')
     start_dt=datetime.fromisoformat(starts_at); end_dt=datetime.fromisoformat(ends_at)
@@ -892,45 +906,122 @@ def create_public_booking(body):
     duration=round((end_dt-start_dt).total_seconds()/60)
     if duration!=int(service.get('duration_minutes',60)):
         raise ValueError('The selected time range does not match this service duration.')
+
+    request_values={
+        'service_token':public_token,'customer_name':customer_name,
+        'customer_email':customer_email.lower(),'customer_phone':customer_phone,
+        'starts_at':starts_at,'ends_at':ends_at,'quantity':quantity,'notes':notes,
+        'privacy_notice_version':privacy_version
+    }
+    fingerprint=_booking_request_fingerprint(request_values)
+    idempotency_hash=hashlib.sha256(idempotency_key.encode('utf-8')).hexdigest()
+    raw_management_token=secrets.token_urlsafe(32)
+    management_hash=hashlib.sha256(raw_management_token.encode('utf-8')).hexdigest()
     result=supa_public('rpc/ep_create_public_booking',{
         'p_public_token':public_token,'p_customer_name':customer_name,'p_customer_email':customer_email,
         'p_customer_phone':customer_phone or None,'p_starts_at':starts_at,'p_ends_at':ends_at,
         'p_quantity':quantity,'p_notes':notes or None,
-        'p_privacy_notice_version':privacy_version,'p_privacy_acknowledged':True
+        'p_privacy_notice_version':privacy_version,'p_privacy_acknowledged':True,
+        'p_idempotency_key_hash':idempotency_hash,'p_request_fingerprint':fingerprint,
+        'p_management_token_hash':management_hash
     })
     if not isinstance(result,dict) or not result.get('id'):
         raise RuntimeError('Supabase did not return the new booking.')
     checkout=None
-    try:
-        if float(result.get('price_total',0) or 0)>0 and provider=='razorpay':
-            checkout=create_razorpay_payment_link(result,service,public_token)
-            supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
-                       {'razorpay_payment_link_id':checkout['id'],'payment_provider':'razorpay'},
-                       {'Prefer':'return=minimal'})
-        elif float(result.get('price_total',0) or 0)>0 and provider=='stripe':
-            checkout=create_stripe_checkout(result,service,public_token)
-            supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
-                       {'stripe_session_id':checkout['id'],'payment_provider':'stripe'},
-                       {'Prefer':'return=minimal'})
-    except Exception:
+    # Preserve the existing payment provider flow only for a new booking.
+    # A retried request must never create a second payment object.
+    if not result.get('idempotent_replay'):
         try:
-            supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
-                       {'status':'cancelled','payment_status':'failed'},{'Prefer':'return=minimal'})
-        except Exception as cleanup_error:
-            print('[EasyPilot] Could not release failed payment booking:',str(cleanup_error)[:300])
-        raise
+            if float(result.get('price_total',0) or 0)>0 and provider=='razorpay':
+                checkout=create_razorpay_payment_link(result,service,public_token)
+                supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
+                           {'razorpay_payment_link_id':checkout['id'],'payment_provider':'razorpay'},
+                           {'Prefer':'return=minimal'})
+            elif float(result.get('price_total',0) or 0)>0 and provider=='stripe':
+                checkout=create_stripe_checkout(result,service,public_token)
+                supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
+                           {'stripe_session_id':checkout['id'],'payment_provider':'stripe'},
+                           {'Prefer':'return=minimal'})
+        except Exception:
+            try:
+                supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
+                           {'status':'cancelled','payment_status':'failed'},{'Prefer':'return=minimal'})
+            except Exception as cleanup_error:
+                print('[EasyPilot] Could not release failed payment booking:',str(cleanup_error)[:300])
+            raise
     start_text=str(result.get('starts_at',starts_at))
     checkout_url=(checkout or {}).get('short_url') or (checkout or {}).get('url')
+    management_url=_booking_manage_url(raw_management_token)
     if checkout_url:
-        body_text='Your booking request has been received. Complete payment to confirm it.\n\nService: '+service['name']+'\\nStart: '+start_text+'\\nPayment: '+checkout_url
+        body_text=('Your booking request has been received. Complete payment to confirm it.\n\n'
+                   +'Service: '+service['name']+'\nStart: '+start_text+'\nPayment: '+checkout_url
+                   +'\nManage your booking: '+management_url)
     else:
-        body_text='Your booking request has been received and is awaiting business confirmation.\\n\\nService: '+service['name']+'\\nStart: '+start_text
+        body_text=('Your booking request has been received and is awaiting business confirmation.\n\n'
+                   +'Service: '+service['name']+'\nStart: '+start_text
+                   +'\nManage or cancel this booking: '+management_url)
     email_sent=send_booking_email(customer_email,'EasyPilot booking request received',body_text)
-    return {'booking_reference':result['id'],'status':'pending','payment_required':float(result.get('price_total',0) or 0)>0,
+    business_email_sent=send_booking_email(
+        service.get('support_email',''),'New booking request: '+str(service.get('name','EasyPilot booking')),
+        'A customer submitted a booking request.\nService: '+str(service.get('name','EasyPilot booking'))+
+        '\nStart: '+start_text+'\nReference: '+str(result['id'])
+    )
+    return {'booking_reference':result['id'],'status':result.get('status','pending'),
+            'payment_required':float(result.get('price_total',0) or 0)>0,
             'payment_configured':bool(checkout_url),'payment_provider':provider,
             'checkout_url':checkout_url,'email_sent':email_sent,
+            'business_email_sent':business_email_sent,'management_url':management_url,
+            'idempotent_replay':bool(result.get('idempotent_replay')),
             'message':'Complete payment to confirm your booking.' if checkout_url else 'Your request is pending business confirmation.'}
 
+
+def get_customer_booking(management_token):
+    token=str(management_token or '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{40,100}',token):
+        raise ValueError('This booking-management link is invalid.')
+    digest=hashlib.sha256(token.encode('utf-8')).hexdigest()
+    result=supa_admin('rpc/ep_get_customer_booking','POST',{'p_management_token_hash':digest})
+    if not isinstance(result,dict) or not result.get('booking_reference'):
+        raise ValueError('This booking-management link is invalid or expired.')
+    return result
+
+
+def manage_customer_booking(body):
+    token=str(body.get('token','')).strip()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{40,100}',token):
+        raise ValueError('This booking-management link is invalid.')
+    action=str(body.get('action','')).strip().lower()
+    if action not in {'cancel','reschedule'}:
+        raise ValueError('Choose cancel or reschedule.')
+    starts_at=ends_at=None
+    if action=='reschedule':
+        starts_at=normalize_booking_datetime(body.get('starts_at'),'Start')
+        ends_at=normalize_booking_datetime(body.get('ends_at'),'End')
+    raw_new_token=secrets.token_urlsafe(32)
+    new_hash=hashlib.sha256(raw_new_token.encode('utf-8')).hexdigest()
+    old_hash=hashlib.sha256(token.encode('utf-8')).hexdigest()
+    result=supa_admin('rpc/ep_manage_customer_booking','POST',{
+        'p_management_token_hash':old_hash,'p_action':action,
+        'p_new_starts_at':starts_at,'p_new_ends_at':ends_at,
+        'p_new_management_token_hash':new_hash
+    })
+    if not isinstance(result,dict) or not result.get('booking_reference'):
+        raise RuntimeError('The booking could not be updated.')
+    manage_url=_booking_manage_url(raw_new_token)
+    action_text='cancelled' if action=='cancel' else 'rescheduled'
+    time_text=str(result.get('starts_at',''))
+    email_body=('Your booking has been '+action_text+'.\nService: '+str(result.get('service_name','EasyPilot booking'))+
+                '\nStatus: '+str(result.get('status',''))+'\nStart: '+time_text+
+                '\nUpdated booking link: '+manage_url)
+    customer_sent=send_booking_email(result.get('customer_email',''),
+        'Your EasyPilot booking was '+action_text,email_body)
+    business_sent=send_booking_email(result.get('business_support_email',''),
+        'Customer booking '+action_text+': '+str(result.get('service_name','EasyPilot booking')),
+        'A customer '+action_text+' a booking.\nService: '+str(result.get('service_name','EasyPilot booking'))+
+        '\nReference: '+str(result.get('booking_reference'))+'\nNew start: '+time_text)
+    result.pop('customer_email',None);result.pop('business_support_email',None);result.pop('customer_name',None)
+    return {**result,'management_url':manage_url,'customer_notification_sent':customer_sent,
+            'business_notification_sent':business_sent,'action':action_text}
 
 
 def user_support_tickets(token):
