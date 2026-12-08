@@ -64,6 +64,9 @@ STRIPE_CONFIGURED = bool(STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET and SUPABAS
 RAZORPAY_KEY_ID = os.environ.get('RAZORPAY_KEY_ID', '').strip()
 RAZORPAY_KEY_SECRET = os.environ.get('RAZORPAY_KEY_SECRET', '').strip()
 RAZORPAY_WEBHOOK_SECRET = os.environ.get('RAZORPAY_WEBHOOK_SECRET', '').strip()
+TURNSTILE_SECRET_KEY = os.environ.get('TURNSTILE_SECRET_KEY', '').strip()
+TURNSTILE_SITE_KEY = os.environ.get('TURNSTILE_SITE_KEY', '').strip()
+TURNSTILE_REQUIRED = os.environ.get('TURNSTILE_REQUIRED', 'false').lower() in {'1','true','yes'}
 RAZORPAY_CONFIGURED = bool(RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET and SUPABASE_SERVER_KEY)
 PAYMENT_PROVIDER = os.environ.get('PAYMENT_PROVIDER', 'auto').strip().lower()
 MAX_REQUEST_BODY_BYTES = 12 * 1024 * 1024
@@ -370,6 +373,219 @@ def supa_admin(path, method='PATCH', body=None, extra=None):
     except URLError as e:
         raise RuntimeError(f'Supabase connection error: {e.reason}')
 
+def supa_auth_admin(path, method='POST', body=None):
+    """Use the server-only Supabase credential for Auth admin endpoints."""
+    if not (SUPABASE_URL and SUPABASE_SERVER_KEY):
+        raise RuntimeError('Workspace administration requires SUPABASE_SECRET_KEY on the server.')
+    headers={'Content-Type':'application/json'}
+    if SUPABASE_SERVER_KEY.startswith('sb_secret_'):
+        headers['apikey']=SUPABASE_SERVER_KEY
+        headers['Authorization']='Bearer '+SUPABASE_SERVER_KEY
+    else:
+        headers['apikey']=SUPABASE_KEY
+        headers['Authorization']='Bearer '+SUPABASE_SERVER_KEY
+    data=json.dumps(body).encode() if body is not None else None
+    req=Request(SUPABASE_URL+'/auth/v1/'+path.lstrip('/'),data=data,method=method,headers=headers)
+    try:
+        with urlopen(req,timeout=20) as resp:
+            raw=resp.read().decode(errors='replace')
+            return json.loads(raw) if raw else {}
+    except HTTPError as e:
+        detail=e.read().decode(errors='replace')[:800]
+        raise RuntimeError(f'Supabase Auth admin error {e.code}: {detail}')
+    except URLError as e:
+        raise RuntimeError(f'Supabase Auth connection error: {e.reason}')
+
+
+def workspace_identity(token):
+    if not token:
+        raise PermissionError('Sign in to manage workspace members and audit records.')
+    if not SUPABASE_SERVER_KEY:
+        raise RuntimeError('Workspace administration is not configured. Add SUPABASE_SECRET_KEY in Render.')
+    req=Request(SUPABASE_URL+'/auth/v1/user',headers={
+        'apikey':SUPABASE_KEY,'Authorization':'Bearer '+token
+    })
+    try:
+        with urlopen(req,timeout=15) as resp:
+            identity=json.loads(resp.read().decode() or '{}')
+    except HTTPError:
+        raise PermissionError('Your sign-in session is invalid or expired.')
+    user_id=str(identity.get('id','')).strip()
+    email=str(identity.get('email','')).strip().lower()
+    if not re.fullmatch(r'[0-9a-fA-F-]{36}',user_id) or not email:
+        raise PermissionError('A verified Supabase account is required.')
+    rows=supa_admin(
+        'ep_workspace_memberships?select=owner_user_id,member_user_id,email,role,status'
+        +'&member_user_id=eq.'+user_id,
+        'GET'
+    )
+    if rows:
+        row=rows[0]
+        if row.get('status')!='active':
+            raise PermissionError('Your workspace membership has been revoked.')
+        return {'user_id':user_id,'email':email,'owner_user_id':row['owner_user_id'],
+                'role':row['role'],'is_owner':False}
+    return {'user_id':user_id,'email':email,'owner_user_id':user_id,
+            'role':'owner','is_owner':True}
+
+
+def require_workspace_manager(actor):
+    if actor['role'] not in {'owner','manager'}:
+        raise PermissionError('Your workspace role cannot manage members or configuration.')
+
+
+def list_workspace_members(token):
+    actor=workspace_identity(token)
+    require_workspace_manager(actor)
+    rows=supa_admin(
+        'ep_workspace_memberships?select=member_user_id,email,role,status,created_at,updated_at'
+        +'&owner_user_id=eq.'+actor['owner_user_id']+'&order=created_at.asc',
+        'GET'
+    )
+    return {'workspace_owner_id':actor['owner_user_id'],'my_role':actor['role'],'members':rows}
+
+
+def invite_workspace_member(body, token):
+    actor=workspace_identity(token)
+    require_workspace_manager(actor)
+    email=str(body.get('email','')).strip().lower()
+    role=str(body.get('role','staff')).strip().lower()
+    if not re.fullmatch(r'[^@\\s]+@[^@\\s]+\\.[^@\\s]+',email) or len(email)>254:
+        raise ValueError('Enter a valid member email address.')
+    if role not in {'manager','staff','read_only'}:
+        raise ValueError('Choose manager, staff or read-only.')
+    if actor['role']=='manager' and role not in {'staff','read_only'}:
+        raise PermissionError('Managers can invite staff or read-only members, not other managers.')
+    existing=supa_admin(
+        'ep_workspace_memberships?select=member_user_id&owner_user_id=eq.'
+        +actor['owner_user_id']+'&email=ilike.'+email.replace('%','').replace('_',''),
+        'GET'
+    )
+    if existing:
+        raise ValueError('This email already has a workspace membership.')
+    invite=supa_auth_admin('invite', 'POST', {'email':email,'data':{'easypilot_workspace_owner':actor['owner_user_id']}})
+    member_id=str(invite.get('id') or invite.get('user',{}).get('id') or '')
+    if not re.fullmatch(r'[0-9a-fA-F-]{36}',member_id):
+        raise RuntimeError('Supabase sent an invitation but did not return a usable member ID.')
+    rows=supa_admin('ep_workspace_memberships','POST',{
+        'owner_user_id':actor['owner_user_id'],'member_user_id':member_id,'email':email,
+        'role':role,'status':'active','invited_by':actor['user_id']
+    },{'Prefer':'return=representation'})
+    if not rows:
+        raise RuntimeError('The invitation was sent, but the workspace membership could not be saved. Revoke the invitation in Supabase Auth if necessary.')
+    return rows[0]
+
+
+def update_workspace_member(body, token):
+    actor=workspace_identity(token)
+    require_workspace_manager(actor)
+    member_id=str(body.get('member_user_id','')).strip()
+    if not re.fullmatch(r'[0-9a-fA-F-]{36}',member_id):
+        raise ValueError('Choose a valid workspace member.')
+    role=str(body.get('role','')).strip().lower()
+    status=str(body.get('status','active')).strip().lower()
+    if role and role not in {'manager','staff','read_only'}:
+        raise ValueError('Choose manager, staff or read-only.')
+    if status not in {'active','revoked'}:
+        raise ValueError('Choose active or revoked.')
+    rows=supa_admin(
+        'ep_workspace_memberships?select=member_user_id,role,status&owner_user_id=eq.'
+        +actor['owner_user_id']+'&member_user_id=eq.'+member_id,
+        'GET'
+    )
+    if not rows:
+        raise ValueError('Workspace member not found.')
+    existing=rows[0]
+    if actor['role']=='manager' and (existing['role']=='manager' or role=='manager'):
+        raise PermissionError('Managers cannot change another manager or grant manager access.')
+    update={'status':status,'updated_at':datetime.now(timezone.utc).isoformat()}
+    if role:
+        update['role']=role
+    changed=supa_admin(
+        'ep_workspace_memberships?owner_user_id=eq.'+actor['owner_user_id']+'&member_user_id=eq.'+member_id,
+        'PATCH',update,{'Prefer':'return=representation'}
+    )
+    if not changed:
+        raise RuntimeError('Workspace membership could not be updated.')
+    return changed[0]
+
+
+def workspace_audit_log(token):
+    actor=workspace_identity(token)
+    if actor['role'] not in {'owner','manager'}:
+        raise PermissionError('Only workspace owners and managers can view the audit log.')
+    rows=supa_admin(
+        'ep_audit_log?select=id,actor_user_id,actor_role,action,target_type,target_id,changed_columns,happened_at'
+        +'&owner_user_id=eq.'+actor['owner_user_id']+'&order=happened_at.desc&limit=200',
+        'GET'
+    )
+    return {'items':rows,'workspace_owner_id':actor['owner_user_id']}
+
+
+def export_workspace_data(token):
+    actor=workspace_identity(token)
+    if actor['role']!='owner':
+        raise PermissionError('Only the workspace owner can export the full workspace data.')
+    owner=actor['owner_user_id']
+    data={
+        'exported_at':datetime.now(timezone.utc).isoformat(),
+        'workspace_owner_id':owner,
+        'runs':supa('ep_runs?select=*&order=created_at.desc&limit=5000',token),
+        'tasks':supa('ep_tasks?select=*&order=created_at.desc&limit=10000',token),
+        'services':supa('ep_services?select=*&order=created_at.asc&limit=5000',token),
+        'bookings':supa('ep_bookings?select=*&order=created_at.desc&limit=10000',token),
+        'business_profile':supa('ep_business_profiles?select=*',token),
+        'support_tickets':supa('ep_support_tickets?select=*&order=created_at.desc&limit=5000',token)
+    }
+    data['audit_log']=supa_admin(
+        'ep_audit_log?select=*&owner_user_id=eq.'+owner+'&order=happened_at.desc&limit=10000','GET'
+    )
+    data['workspace_members']=supa_admin(
+        'ep_workspace_memberships?select=member_user_id,email,role,status,created_at,updated_at'
+        +'&owner_user_id=eq.'+owner,'GET'
+    )
+    return data
+
+
+def request_data_deletion(body, token):
+    actor=workspace_identity(token)
+    if actor['role']!='owner':
+        raise PermissionError('Only the workspace owner can request workspace data deletion.')
+    note=str(body.get('note','')).strip()
+    if len(note)>1000:
+        raise ValueError('The note must be 1,000 characters or fewer.')
+    rows=supa_admin('ep_privacy_requests','POST',{
+        'owner_user_id':actor['owner_user_id'],'requested_by':actor['user_id'],
+        'request_type':'data_deletion','status':'submitted','customer_note':note or None
+    },{'Prefer':'return=representation'})
+    if not rows:
+        raise RuntimeError('Your deletion request could not be recorded.')
+    return rows[0]
+
+
+def verify_turnstile(token, remote_ip=''):
+    if not TURNSTILE_SECRET_KEY:
+        if TURNSTILE_REQUIRED:
+            raise RuntimeError('Turnstile protection is required but TURNSTILE_SECRET_KEY is not configured.')
+        return True
+    if not token or len(str(token))>4096:
+        raise ValueError('Complete the anti-bot check before submitting this booking.')
+    payload={'secret':TURNSTILE_SECRET_KEY,'response':str(token)}
+    if remote_ip:
+        payload['remoteip']=remote_ip
+    req=Request('https://challenges.cloudflare.com/turnstile/v0/siteverify',
+                data=urlencode(payload).encode(),method='POST',
+                headers={'Content-Type':'application/x-www-form-urlencoded'})
+    try:
+        with urlopen(req,timeout=12) as resp:
+            result=json.loads(resp.read().decode() or '{}')
+    except (HTTPError,URLError,TimeoutError) as e:
+        raise RuntimeError('The anti-bot verification service is temporarily unavailable. Please try again.')
+    if not result.get('success'):
+        raise PermissionError('The anti-bot verification failed. Please complete the challenge again.')
+    return True
+
+
 def valid_public_token(value):
     try:
         return str(uuid.UUID(str(value)))
@@ -599,6 +815,8 @@ def process_razorpay_webhook(payload, signature, event_id):
 
 
 def create_public_booking(body):
+    verify_turnstile(body.get('captcha_token',''))
+
     public_token=valid_public_token(body.get('token'))
     service=supa_public('rpc/ep_get_public_service',{'p_public_token':public_token})
     if not service:
@@ -840,6 +1058,17 @@ def allow_request(client_ip, route):
     if not limit:
         return True, 0
     maximum,window=limit
+    if SUPABASE_SERVER_KEY and SUPABASE_URL and SUPABASE_KEY:
+        key_hash=hashlib.sha256((route+'\\0'+client_ip).encode()).hexdigest()
+        try:
+            result=supa_admin('rpc/ep_consume_rate_limit','POST',{
+                'p_route':route,'p_key_hash':key_hash,
+                'p_max_hits':maximum,'p_window_seconds':window
+            })
+            if isinstance(result,dict) and 'allowed' in result:
+                return bool(result['allowed']),int(result.get('retry_after',1))
+        except Exception as e:
+            print('[EasyPilot security] Shared rate limiter unavailable; using process-local fallback:',str(e)[:220])
     now=time.monotonic()
     key=(client_ip,route)
     with _RATE_LOCK:
@@ -906,7 +1135,7 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             token=token_from(self.headers)
             if path=='/api/config':
-                self.send_json(200,{'ok':True,'supabase_configured':bool(SUPABASE_URL and SUPABASE_KEY),'supabase_url':SUPABASE_URL,'supabase_publishable_key':SUPABASE_KEY,'model':MODEL,'gemini_configured':bool(API_KEY),'email_configured':EMAIL_CONFIGURED,'stripe_configured':STRIPE_CONFIGURED,'razorpay_configured':RAZORPAY_CONFIGURED,'payment_provider':('razorpay' if RAZORPAY_CONFIGURED else ('stripe' if STRIPE_CONFIGURED else 'manual'))}); return
+                self.send_json(200,{'ok':True,'supabase_configured':bool(SUPABASE_URL and SUPABASE_KEY),'supabase_url':SUPABASE_URL,'supabase_publishable_key':SUPABASE_KEY,'model':MODEL,'gemini_configured':bool(API_KEY),'email_configured':EMAIL_CONFIGURED,'stripe_configured':STRIPE_CONFIGURED,'razorpay_configured':RAZORPAY_CONFIGURED,'turnstile_site_key':TURNSTILE_SITE_KEY,'turnstile_required':TURNSTILE_REQUIRED,'shared_rate_limit_configured':bool(SUPABASE_SERVER_KEY),'payment_provider':('razorpay' if RAZORPAY_CONFIGURED else ('stripe' if STRIPE_CONFIGURED else 'manual'))}); return
             if path=='/api/health':
                 cloud=False; runs=local_runs()
                 if token and SUPABASE_URL and SUPABASE_KEY:
@@ -935,6 +1164,18 @@ class Handler(SimpleHTTPRequestHandler):
             if path=='/api/booking/analytics':
                 require_cloud(token)
                 self.send_json(200,{'ok':True,'analytics':booking_analytics(token)}); return
+            if path=='/api/workspace/members':
+                self.send_json(200,{'ok':True,**list_workspace_members(token)}); return
+            if path=='/api/audit':
+                self.send_json(200,{'ok':True,**workspace_audit_log(token)}); return
+            if path=='/api/data/export':
+                payload=export_workspace_data(token)
+                self.send_response(200)
+                self.send_header('Content-Type','application/json; charset=utf-8')
+                self.send_header('Content-Disposition','attachment; filename="easypilot-workspace-export.json"')
+                self.send_header('Cache-Control','no-store')
+                raw=json.dumps(payload,ensure_ascii=False,default=str).encode()
+                self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw);return
             if path=='/api/services':
                 require_cloud(token)
                 self.send_json(200,{'ok':True,'services':user_services(token)}); return
@@ -954,7 +1195,7 @@ class Handler(SimpleHTTPRequestHandler):
         path=self.path.split('?',1)[0]
         if path in RATE_LIMITS and not self.rate_limit(path):
             return
-        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/stripe/webhook','/api/razorpay/webhook','/api/business-profile','/api/support/tickets','/api/admin/support/update'}
+        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/stripe/webhook','/api/razorpay/webhook','/api/business-profile','/api/support/tickets','/api/admin/support/update','/api/workspace/invite','/api/workspace/member/update','/api/data/deletion-request'}
         if path not in allowed: self.send_json(404,{'error':'Not found'}); return
         try:
             raw_body=self.read_json_body(path)
@@ -975,6 +1216,15 @@ class Handler(SimpleHTTPRequestHandler):
             if path=='/api/admin/support/update':
                 result=update_staff_support_ticket(body,token)
                 self.send_json(200,{'ok':True,**result}); return
+            if path=='/api/workspace/invite':
+                member=invite_workspace_member(body,token)
+                self.send_json(201,{'ok':True,'member':member}); return
+            if path=='/api/workspace/member/update':
+                member=update_workspace_member(body,token)
+                self.send_json(200,{'ok':True,'member':member}); return
+            if path=='/api/data/deletion-request':
+                request=request_data_deletion(body,token)
+                self.send_json(201,{'ok':True,'request':request}); return
             if path=='/api/business-profile':
                 require_cloud(token)
                 profile=save_business_profile(body,token)
