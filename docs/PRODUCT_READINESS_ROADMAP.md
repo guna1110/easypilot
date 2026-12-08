@@ -14,7 +14,7 @@ The following non-payment application work has been merged into `main` and deplo
 
 ## Production activation steps
 
-- Apply `workspace_security_v1.sql`, then `booking_schema_v5.sql`, then `product_feedback_v1.sql` in the production Supabase project after `support_schema_v1.sql`.
+- Production Supabase migration `workspace_security_v1` and `booking_schema_v5` are applied. Apply `booking_rpc_server_only_v1.sql` after the server-code release, then apply `product_feedback_v1.sql` to activate the already merged customer feedback feature.
 - Verify shared rate limiting by running the new migration smoke tests against a staging Supabase project; check that Render logs do not show the local-fallback warning.
 - Set the production `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` and `TURNSTILE_REQUIRED=true` values in Render, then test valid, invalid and expired challenges.
 - Configure SMTP if support-reply email notifications are required.
@@ -42,7 +42,7 @@ The database migration preserves existing owner `user_id` records and applies me
 
 ## Remaining limitations — do not market as completed
 
-- The production Supabase migration must be applied before workspace member administration, audit logging and distributed rate limiting are active.
+- The workspace-security and V5 booking migrations are active in production. The server-only booking RPC permission hardening and product-feedback schema are the remaining DB changes for this release.
 - Turnstile is integrated but cannot challenge users until matching site/secret keys are entered in Render.
 - Deletion is a tracked manual request, not an automated full-erasure workflow. Backup and vendor copies require separate handling.
 - No automated retention scheduler for customer/business records.
@@ -60,7 +60,7 @@ GitHub Actions applies the SQL migrations to a clean PostgreSQL 16 database, run
 
 ## Customer booking self-service V5
 
-The V5 migration and application UI add private, expiring customer management links for booking lookup/cancellation/rescheduling, service-configurable policy windows, capacity-safe rescheduling, and database-enforced idempotency for repeated public requests. See `docs/CUSTOMER_BOOKING_SELF_SERVICE.md`.
+The V5 migration and application UI add private, expiring customer management links for booking lookup/cancellation/rescheduling, service-configurable policy windows, capacity-safe rescheduling, and database-enforced idempotency for repeated public requests. The production V5 migration is applied. A follow-up security patch ensures the booking-creation RPC is service-role only so Turnstile and shared throttling cannot be bypassed through direct PostgREST calls. See `docs/CUSTOMER_BOOKING_SELF_SERVICE.md`.
 
 Production activation requires applying `booking_schema_v5.sql` after `workspace_security_v1.sql`. Turnstile and SMTP remain separate hosting configurations. Cancellation of a paid booking preserves the paid payment state and raises a manual review flag; it does not issue a refund. Payment ledger, refunds and reconciliation remain deferred.
 
