@@ -599,7 +599,7 @@ async function showPublicBooking(token){
     $('publicPrivacyAck').checked=false;
     window.easyPilotTurnstileToken='';turnstileWidgetId=null;setupTurnstile();
     publicPrivacyVersion=publicService.privacy_notice_version||'v1';
-    $('publicServiceDescription').textContent=(publicService.description||publicService.booking_type+' booking')+' · '+publicService.duration_minutes+' minutes';
+    $('publicServiceDescription').textContent=(publicService.description||publicService.booking_type+' booking')+' · '+publicService.duration_minutes+' minutes · Cancellation/rescheduling cut-off: '+Number(publicService.cancellation_cutoff_minutes??1440)+' minutes before start';
     $('publicDuration').value=publicService.duration_minutes+' minutes';
     $('publicQuantity').max=publicService.capacity;
     setPublicStartDefault();updatePublicTotal();
@@ -646,7 +646,7 @@ async function submitPublicBooking(){
     $('publicConfirmation').innerHTML='Request received. Reference #'+safe(result.booking_reference)+'. '+safe(result.message)+
       (result.email_sent?' A receipt email has been sent.':'')+
       (result.business_email_sent?' The business has been notified.':'')+
-      (result.management_url?'<div class="section"><b>Save this private link to manage, cancel or reschedule your booking:</b><div class="section"><a href="'+safe(result.management_url)+'">Manage your booking</a></div><div class="small">This link expires after seven days and is replaced when you use it to make a change. Keep it private.</div></div>':'');
+      (result.management_url?'<div class="section"><b>Save this private link to manage, cancel or reschedule your booking:</b><div class="section"><a href="'+safe(result.management_url)+'">Manage your booking</a></div><div class="small">This link expires after seven days and is replaced when you use it to make a change. Keep it private.</div></div>':'')+(result.customer_self_service_enabled===false?'<div class="notice section">Online booking management is awaiting the database upgrade. Contact the business to change or cancel this booking.</div>':'');
   }catch(e){
     toast(e.message);$('publicMessage').style.display='block';$('publicMessage').textContent=e.message;
     if(turnstileWidgetId!==null&&window.turnstile){try{window.turnstile.reset(turnstileWidgetId)}catch(ignore){}}
