@@ -23,7 +23,7 @@ This is the next revenue-focused layer after Product v3.
 ## Supabase setup
 1. Create a Supabase project.
 2. Open SQL Editor.
-3. Run the SQL files in order: `supabase_schema.sql`, `booking_schema.sql`, then `booking_schema_v2.sql`.
+3. Run the SQL files in order: `supabase_schema.sql`, `booking_schema.sql`, `booking_schema_v2.sql`, then `booking_schema_v3.sql`.
 4. In Authentication, enable Email/password. On hosted projects, email confirmation is enabled by default; during local testing you may disable confirmation if you want immediate sign-in.
 5. Copy the Project URL to `supabase_url.txt`.
 6. Copy the Publishable key to `supabase_publishable_key.txt`.
@@ -79,3 +79,26 @@ The public customer booking page is shared as `https://your-app/?book=<service-p
 Public booking, email and Stripe are optional. The app shows whether email and Stripe are configured. Without SMTP, email isn't sent. Without Stripe and a server-side Supabase secret/service-role key, paid public bookings remain pending for manual payment; no automatic online charge occurs. Booking analytics reports paid revenue separately by currency, so different currencies are not added together.
 
 Production caveats: this release is an MVP, not a fully audited multi-tenant booking SaaS. Before a public launch with real customer traffic, configure CAPTCHA/bot protection and rate limits, review privacy notices and retention, enable backups, set custom domain/HTTPS, verify email deliverability, and perform an independent security review. It does not implement refunds, tax invoices, calendar sync, SMS/WhatsApp notifications, recurring availability calendars or customer self-cancellation.
+
+
+## Commercial pilot readiness (V3)
+1. Run `booking_schema_v3.sql` after V2 in Supabase SQL Editor.
+2. In **Bookings → Business profile**, enter the real business name, support contact, website, HTTPS privacy notice URL, HTTPS terms/cancellation URL, and a privacy-notice version such as `v1`.
+3. A public booking page cannot be enabled until a business name and privacy notice URL are saved. Customers must tick the privacy acknowledgement; the selected privacy-notice version and timestamp are stored with the booking.
+4. Configure payment provider:
+   - **India pilot:** Razorpay is supported through Payment Links. Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, and `SUPABASE_SECRET_KEY` on the server. Set `PAYMENT_PROVIDER=razorpay` or leave it as `auto`.
+   - **Stripe:** retain the existing integration by setting `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and the server-only Supabase secret. Stripe India is invite-only for new accounts; use only if your business has an activated account.
+   - **Manual:** set `PAYMENT_PROVIDER=manual`; paid bookings remain pending for offline payment and business confirmation.
+5. Razorpay webhook URL: `https://YOUR_DOMAIN/api/razorpay/webhook`. Set the same webhook secret in Render and Razorpay Dashboard. Subscribe to `payment_link.paid`, `payment_link.expired`, and `payment_link.cancelled`.
+6. Stripe webhook URL remains `https://YOUR_DOMAIN/api/stripe/webhook`.
+7. Configure SMTP with `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, and `EMAIL_FROM` to enable booking emails.
+
+### V3 protections
+- Same-process request throttling for public booking lookups, public booking submissions and AI analysis; request-size limits; baseline security headers; query strings are excluded from access logs.
+- Signed Stripe and Razorpay webhook verification plus a database-backed webhook inbox that suppresses duplicate deliveries and permits retries after failures.
+- Payments received after a booking was cancelled are flagged for manual reconciliation rather than reopening the slot automatically.
+
+Important: the built-in rate limiter is per application process and is not a substitute for a distributed limiter/WAF when horizontally scaling. Public routes still need CAPTCHA/bot defence before large-scale traffic.
+
+### Commercial launch templates and controls
+See `docs/COMMERCIAL_LAUNCH_PLAYBOOK.md`, `docs/PRIVACY_NOTICE_TEMPLATE.md`, `docs/TERMS_TEMPLATE.md`, and `docs/SECURITY_RELEASE_CHECKLIST.md`. These are working templates, not legal advice or a certification. Replace every placeholder and obtain professional review before customer launch.
