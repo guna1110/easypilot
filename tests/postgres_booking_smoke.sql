@@ -30,7 +30,7 @@ begin
 
   perform public.ep_create_booking(
     v_service_id, 'Staff Customer', 'staff@example.com', null,
-    v_start, v_start + interval '30 minutes', 1, null, 'v1', true
+    v_start, v_start + interval '30 minutes', 1, null
   );
 
   begin
@@ -60,7 +60,7 @@ begin
 
   v_result := public.ep_create_public_booking(
     v_public_token, 'Public Customer', 'public@example.com', null,
-    v_start, v_start + interval '30 minutes', 1, null
+    v_start, v_start + interval '30 minutes', 1, null, 'v1', true
   );
 
   if v_result->>'status' <> 'pending' then
@@ -74,7 +74,7 @@ begin
   begin
     perform public.ep_create_public_booking(
       v_public_token, 'Second Public Customer', 'second@example.com', null,
-      v_start, v_start + interval '30 minutes', 1, null
+      v_start, v_start + interval '30 minutes', 1, null, 'v1', true
     );
     raise exception 'Public capacity smoke test failed: an overbooking was accepted.';
   exception when others then
@@ -87,7 +87,7 @@ begin
 
   v_result := public.ep_create_public_booking(
     v_public_token, 'Replacement Customer', 'replacement@example.com', null,
-    v_start, v_start + interval '30 minutes', 1, null
+    v_start, v_start + interval '30 minutes', 1, null, 'v1', true
   );
   if v_result->>'status' <> 'pending' then
     raise exception 'Capacity was not released after cancellation.';
