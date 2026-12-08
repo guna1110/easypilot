@@ -964,6 +964,12 @@ def update_staff_support_ticket(body, token):
         raise ValueError('Reply must be 5,000 characters or fewer.')
     if not reply and status == 'in_progress':
         raise ValueError('Write a reply or choose a different status.')
+    ticket_rows=supa_admin(
+        'ep_support_tickets?select=user_id,subject&id=eq.'+str(ticket_id),
+        'GET'
+    )
+    if not ticket_rows:
+        raise ValueError('Ticket not found or could not be updated.')
     now = datetime.now(timezone.utc).isoformat()
     update = {'status':status,'updated_at':now}
     if reply:
@@ -973,8 +979,22 @@ def update_staff_support_ticket(body, token):
         'PATCH', update, {'Prefer':'return=representation'}
     )
     if not rows:
-        raise ValueError('Ticket not found or could not be updated.')
-    return {'ticket':rows[0], 'staff_email':staff_email}
+        raise ValueError('Ticket could not be updated.')
+    notification_sent=False
+    if reply and EMAIL_CONFIGURED:
+        try:
+            account=supa_auth_admin('admin/users/'+str(ticket_rows[0]['user_id']),'GET')
+            account=account.get('user',account) if isinstance(account,dict) else {}
+            address=str(account.get('email','')).strip()
+            if address:
+                notification_sent=send_booking_email(
+                    address,'EasyPilot support replied: '+str(ticket_rows[0].get('subject','Support ticket')),
+                    'A member of the EasyPilot support team replied to your request.\\n\\n'+reply+
+                    '\\n\\nSign in to EasyPilot Help & Support to view your ticket history.'
+                )
+        except Exception as e:
+            print('[EasyPilot support email] Notification failed:',str(e)[:250])
+    return {'ticket':rows[0], 'staff_email':staff_email, 'notification_sent':notification_sent}
 
 
 def create_support_ticket(body, token):
