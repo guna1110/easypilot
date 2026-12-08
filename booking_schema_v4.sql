@@ -186,8 +186,8 @@ begin
       and attempt_count < 10
     )
   order by created_at
-  for update skip locked
-  limit 1;
+  limit 1
+  for update skip locked;
 
   if not found then
     return null;
