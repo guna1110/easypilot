@@ -2,7 +2,7 @@
 
 ## Delivery status — payments remain last
 
-The following non-payment application work has been merged into `main` and deployed to Render. The four current EasyPilot Supabase migrations (`workspace_security_v1`, `booking_schema_v5`, `product_feedback_v1`, and `booking_rpc_server_only_v1`) are applied:
+The following non-payment application work has been merged into `main` and deployed to Render. The five current EasyPilot Supabase migrations (`workspace_security_v1`, `booking_schema_v5`, `product_feedback_v1`, `booking_rpc_server_only_v1`, and `rpc_privilege_hardening_v1`) are applied:
 
 1. Customer support centre — authenticated tickets, customer-only ticket history, staff inbox, role-verified staff replies and optional SMTP reply notifications.
 2. Guided onboarding — first-run checklist, workspace setup links and pilot guidance.
@@ -14,7 +14,7 @@ The following non-payment application work has been merged into `main` and deplo
 
 ## Production activation steps
 
-- Production Supabase migrations `workspace_security_v1`, `booking_schema_v5`, `product_feedback_v1`, and `booking_rpc_server_only_v1` are applied and recorded in migration history. The booking-creation RPC is service-role only.
+- Production Supabase migrations `workspace_security_v1`, `booking_schema_v5`, `product_feedback_v1`, `booking_rpc_server_only_v1`, and `rpc_privilege_hardening_v1` are applied and recorded in migration history. Public booking creation and customer-management RPCs are service-role only; the public service-card RPC is explicitly `anon`-only. Two unused legacy checkout/cancel helpers are service-role only.
 - Verify shared rate limiting by running the new migration smoke tests against a staging Supabase project; check that Render logs do not show the local-fallback warning.
 - Set the production `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` and `TURNSTILE_REQUIRED=true` values in Render, then test valid, invalid and expired challenges.
 - Configure SMTP if support-reply email notifications are required.
