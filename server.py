@@ -48,7 +48,7 @@ def read_secret(path):
 API_KEY = read_secret(KEY_FILE)
 SUPABASE_URL = read_secret(SUPA_URL_FILE).rstrip('/')
 SUPABASE_KEY = read_secret(SUPA_KEY_FILE)
-SUPABASE_SERVICE_ROLE_KEY = os.environ.get('SUPABASE_SERVICE_ROLE_KEY', '').strip()
+SUPABASE_SERVER_KEY = (os.environ.get('SUPABASE_SECRET_KEY', '') or os.environ.get('SUPABASE_SERVICE_ROLE_KEY', '')).strip()
 PUBLIC_APP_URL = os.environ.get('PUBLIC_APP_URL', 'http://localhost:3000').rstrip('/')
 SMTP_HOST = os.environ.get('SMTP_HOST', '').strip()
 SMTP_PORT = int(os.environ.get('SMTP_PORT', '587'))
@@ -59,7 +59,7 @@ SMTP_USE_TLS = os.environ.get('SMTP_USE_TLS', 'true').lower() not in {'0','false
 EMAIL_CONFIGURED = bool(SMTP_HOST and EMAIL_FROM and SMTP_USERNAME and SMTP_PASSWORD)
 STRIPE_SECRET_KEY = os.environ.get('STRIPE_SECRET_KEY', '').strip()
 STRIPE_WEBHOOK_SECRET = os.environ.get('STRIPE_WEBHOOK_SECRET', '').strip()
-STRIPE_CONFIGURED = bool(STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET and SUPABASE_SERVICE_ROLE_KEY)
+STRIPE_CONFIGURED = bool(STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET and SUPABASE_SERVER_KEY)
 
 
 def db_conn():
@@ -328,10 +328,14 @@ def supa_public(path, body=None):
 
 def supa_admin(path, method='PATCH', body=None, extra=None):
     """Server-only service-role access. Never return this credential to the browser."""
-    if not (SUPABASE_URL and SUPABASE_KEY and SUPABASE_SERVICE_ROLE_KEY):
-        raise RuntimeError('Set SUPABASE_SERVICE_ROLE_KEY in the server environment to enable verified Stripe webhooks.')
-    headers={'Content-Type':'application/json','apikey':SUPABASE_KEY,
-             'Authorization':'Bearer '+SUPABASE_SERVICE_ROLE_KEY}
+    if not (SUPABASE_URL and SUPABASE_KEY and SUPABASE_SERVER_KEY):
+        raise RuntimeError('Set SUPABASE_SECRET_KEY (recommended) or SUPABASE_SERVICE_ROLE_KEY in the server environment to enable verified Stripe webhooks.')
+    headers={'Content-Type':'application/json'}
+    if SUPABASE_SERVER_KEY.startswith('sb_secret_'):
+        headers['apikey']=SUPABASE_SERVER_KEY
+    else:
+        headers['apikey']=SUPABASE_KEY
+        headers['Authorization']='Bearer '+SUPABASE_SERVER_KEY
     headers.update(extra or {})
     data=json.dumps(body).encode() if body is not None else None
     req=Request(SUPABASE_URL+'/rest/v1/'+path,data=data,method=method,headers=headers)
@@ -381,7 +385,7 @@ def create_stripe_checkout(booking, service, public_token):
     if not STRIPE_CONFIGURED:
         return None
     base=PUBLIC_APP_URL
-    if not base.startswith(('https://','http://localhost','http://127.0.0.1')):
+    if not base or not base.startswith(('https://','http://localhost','http://127.0.0.1')):
         raise RuntimeError('PUBLIC_APP_URL must use HTTPS outside local development.')
     currency=str(service.get('currency','INR')).lower()
     amount=_stripe_minor_amount(booking.get('price_total',0),currency)
