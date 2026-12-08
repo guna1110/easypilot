@@ -221,6 +221,8 @@ class BookingUnitTests(unittest.TestCase):
         self.assertEqual(args["p_external_id"], "plink_demo")
         self.assertEqual(args["p_booking_id"], 12)
         self.assertEqual(args["p_payment_status"], "paid")
+        self.assertEqual(args["p_amount_minor"], 50000)
+        self.assertEqual(args["p_currency"], "INR")
 
     def test_duplicate_razorpay_webhook_is_ignored(self):
         payload = json.dumps({"event": "payment_link.paid", "payload": {}}).encode()
