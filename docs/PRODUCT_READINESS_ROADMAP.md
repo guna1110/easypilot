@@ -2,18 +2,19 @@
 
 ## Delivery status — payments remain last
 
-The following application work is implemented in the `feature/workspace-security-privacy` branch and is subject to the passing CI run, production migration and deployment checks:
+The following non-payment application work has been merged into `main` and deployed to Render. Production database activation and third-party configuration prerequisites remain separate:
 
 1. Customer support centre — authenticated tickets, customer-only ticket history, staff inbox, role-verified staff replies and optional SMTP reply notifications.
 2. Guided onboarding — first-run checklist, workspace setup links and pilot guidance.
 3. Workspace security — owner/manager/staff/read-only membership roles, server-issued invitations, revocation, role checks, RLS-aware data access and workspace-aware booking RPCs.
 4. Audit and privacy foundation — trigger-based metadata audit log, owner-only JSON export and tracked deletion requests.
 5. Abuse controls — shared Postgres rate-limit buckets and optional Cloudflare Turnstile verification on public bookings.
-6. Operations documentation — workspace security guide, privacy request handling and incident response runbook.
+6. Customer success — public service-status page, authenticated product feedback with customer-only history and staff feedback inbox.
+7. Operations documentation — workspace security guide, privacy request handling and incident response runbook.
 
 ## Production activation steps
 
-- Apply `workspace_security_v1.sql` in the production Supabase project after `support_schema_v1.sql`.
+- Apply `workspace_security_v1.sql`, then `booking_schema_v5.sql`, then `product_feedback_v1.sql` in the production Supabase project after `support_schema_v1.sql`.
 - Verify shared rate limiting by running the new migration smoke tests against a staging Supabase project; check that Render logs do not show the local-fallback warning.
 - Set the production `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` and `TURNSTILE_REQUIRED=true` values in Render, then test valid, invalid and expired challenges.
 - Configure SMTP if support-reply email notifications are required.
@@ -45,7 +46,7 @@ The database migration preserves existing owner `user_id` records and applies me
 - Turnstile is integrated but cannot challenge users until matching site/secret keys are entered in Render.
 - Deletion is a tracked manual request, not an automated full-erasure workflow. Backup and vendor copies require separate handling.
 - No automated retention scheduler for customer/business records.
-- No customer self-service booking cancellation/rescheduling or complete customer management portal.
+- No agent-driven customer management-link reissue flow or complete customer CRM portal.
 - No restore drill has been performed by this implementation work; configure and verify backups under the actual Supabase plan.
 - No independent penetration test, formal compliance certification, external uptime SLA or production-scale load test.
 - No external WAF configuration has been proven. Postgres-backed throttling protects application routes only after the production migration is applied.
@@ -62,3 +63,8 @@ GitHub Actions applies the SQL migrations to a clean PostgreSQL 16 database, run
 The V5 migration and application UI add private, expiring customer management links for booking lookup/cancellation/rescheduling, service-configurable policy windows, capacity-safe rescheduling, and database-enforced idempotency for repeated public requests. See `docs/CUSTOMER_BOOKING_SELF_SERVICE.md`.
 
 Production activation requires applying `booking_schema_v5.sql` after `workspace_security_v1.sql`. Turnstile and SMTP remain separate hosting configurations. Cancellation of a paid booking preserves the paid payment state and raises a manual review flag; it does not issue a refund. Payment ledger, refunds and reconciliation remain deferred.
+
+
+## Customer success and status V1
+
+The public `/status` page checks application/database availability. AI and email indicators report configuration, not synthetic delivery tests. The signed-in Help & Support page includes product feedback submission and customer-only feedback history; authorized support agents can review feedback in the Staff Inbox. Apply `product_feedback_v1.sql` after the booking V5 migration. This is not a third-party uptime monitor or SLA.
