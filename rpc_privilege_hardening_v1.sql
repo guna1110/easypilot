@@ -17,6 +17,6 @@ grant execute on function public.ep_cancel_public_booking(uuid)
 revoke all on function public.ep_get_public_service(uuid)
   from public, anon, authenticated;
 grant execute on function public.ep_get_public_service(uuid)
-  to anon;
+  to anon, service_role;
 
 notify pgrst, 'reload schema';
