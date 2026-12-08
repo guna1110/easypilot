@@ -152,6 +152,15 @@ begin
     raise exception 'Duplicate payment event was not safely ignored.';
   end if;
 
+  -- A second provider event ID for the same already-paid booking must not email twice.
+  v_paid_result := public.ep_process_payment_webhook(
+    'razorpay','evt_smoke_paid_async','payment_link.paid','plink_smoke_paid',
+    v_paid_booking_id,'paid',50000,'INR',null
+  );
+  if v_paid_result->>'payment_status' <> 'paid' then
+    raise exception 'Second success event for an already-paid booking was not acknowledged.';
+  end if;
+
   select count(*) into v_notification_count
   from public.ep_payment_notifications
   where provider='razorpay' and event_id='evt_smoke_paid';
