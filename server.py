@@ -315,8 +315,12 @@ def supa_public(path, body=None):
     if not (SUPABASE_URL and SUPABASE_KEY):
         raise RuntimeError('Supabase is not configured.')
     data=json.dumps(body).encode() if body is not None else None
+    public_headers={'Content-Type':'application/json','apikey':SUPABASE_KEY}
+    # Legacy anon keys are JWTs; newer sb_publishable keys must stay in apikey only.
+    if SUPABASE_KEY.startswith('eyJ'):
+        public_headers['Authorization']='Bearer '+SUPABASE_KEY
     req=Request(SUPABASE_URL+'/rest/v1/'+path,data=data,method='POST' if body is not None else 'GET',
-                headers={'Content-Type':'application/json','apikey':SUPABASE_KEY})
+                headers=public_headers)
     try:
         with urlopen(req,timeout=20) as resp:
             raw=resp.read().decode(errors='replace')
