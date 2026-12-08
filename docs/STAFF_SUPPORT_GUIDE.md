@@ -16,6 +16,7 @@ Do not put server credentials in GitHub, browser JavaScript, support tickets, or
 - Open a ticket to read the customer's message and account ID.
 - Write a reply and select the next status, then choose **Send reply & update ticket**.
 - The customer sees the reply and latest status in Help & Support after refreshing their ticket history.
+- When SMTP is configured, EasyPilot also attempts an email notification to the ticket owner's verified Supabase Auth email. A failed/missing SMTP delivery does not discard the saved reply; ticket history remains authoritative.
 
 A status-only update is supported. An empty reply is never saved as a customer response.
 

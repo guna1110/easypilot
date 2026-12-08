@@ -24,7 +24,7 @@
 <div><div class="label">Duration</div><input id="publicDuration" disabled></div>
 </div>
 <div class="section"><div class="label">Notes (optional)</div><textarea id="publicNotes" maxlength="2000" placeholder="Any requests for the business"></textarea></div>
-<div class="section check"><label><input id="publicPrivacyAck" type="checkbox" style="width:auto;margin-right:7px" required> I have read the service provider privacy notice and agree to share these details for this booking.</label></div><div class="row section"><div><div class="small">Estimated total</div><strong id="publicTotal">—</strong></div><button class="btn" id="publicSubmit" onclick="submitPublicBooking()">Request booking</button></div>
+<div class="section check"><label><input id="publicPrivacyAck" type="checkbox" style="width:auto;margin-right:7px" required> I have read the service provider privacy notice and agree to share these details for this booking.</label></div><div id="turnstileArea" class="section" style="display:none"><div class="label">Anti-bot verification</div><div id="turnstileWidget"></div></div><div class="row section"><div><div class="small">Estimated total</div><strong id="publicTotal">—</strong></div><button class="btn" id="publicSubmit" onclick="submitPublicBooking()">Request booking</button></div>
 <div class="small section">Your request is pending until the business confirms it. When online payments are enabled, you will be redirected to the business payment provider. Do not submit sensitive personal or medical information here.</div>
 </div>
 <div id="publicConfirmation" class="public-status" style="display:none"></div>
@@ -108,7 +108,23 @@
 <div class="section"><button class="btn" id="staffReplySubmit" onclick="saveStaffReply()">Send reply & update ticket</button><span class="status" id="staffReplyNotice"></span></div>
 </div>
 </section>
-<section id="settings" class="view"><div class="top"><div><h1>Workspace</h1><div class="sub">Connect this prototype to a real customer workspace.</div></div></div><div class="grid g2"><div class="card"><h3 style="margin-top:0">Connection status</h3><div id="health" class="muted">Checking…</div><div class="section"><div class="check"><b>✓</b> Real Gemini AI</div><div class="check"><b>✓</b> PDF / DOCX / text extraction</div><div class="check"><b>✓</b> Human approval gate</div><div class="check"><b>✓</b> Local workflow history</div><div class="check" id="cloudCheck">○ Cloud account not connected yet</div></div><div class="section"><button class="btn" onclick="openAuth()">Sign in / Create workspace</button><button id="signOutBtn" class="btn danger" style="display:none;margin-left:8px" onclick="signOut()">Sign out</button></div></div><div class="card"><h3 style="margin-top:0">Enable cloud mode</h3><p class="muted">Create a Supabase project, run the included SQL schema, then paste your project URL and publishable key into the two text files below.</p><div class="code">supabase_url.txt<br>supabase_publishable_key.txt</div><p class="small" style="margin-top:12px">Use only the publishable key here. Never place a Supabase service-role key in the browser.</p><div class="notice">When configured, EasyPilot uses the signed-in user's token and database row-level security to isolate workspace records.</div></div></div></section>
+<section id="settings" class="view"><div class="top"><div><h1>Workspace</h1><div class="sub">Connect this prototype to a real customer workspace.</div></div></div><div class="grid g2"><div class="card"><h3 style="margin-top:0">Connection status</h3><div id="health" class="muted">Checking…</div><div class="section"><div class="check"><b>✓</b> Real Gemini AI</div><div class="check"><b>✓</b> PDF / DOCX / text extraction</div><div class="check"><b>✓</b> Human approval gate</div><div class="check"><b>✓</b> Local workflow history</div><div class="check" id="cloudCheck">○ Cloud account not connected yet</div></div><div class="section"><button class="btn" onclick="openAuth()">Sign in / Create workspace</button><button id="signOutBtn" class="btn danger" style="display:none;margin-left:8px" onclick="signOut()">Sign out</button></div></div><div class="card"><h3 style="margin-top:0">Enable cloud mode</h3><p class="muted">Create a Supabase project, run the included SQL schema, then paste your project URL and publishable key into the two text files below.</p><div class="code">supabase_url.txt<br>supabase_publishable_key.txt</div><p class="small" style="margin-top:12px">Use only the publishable key here. Never place a Supabase service-role key in the browser.</p><div class="notice">When configured, EasyPilot uses signed-in sessions and database row-level security to isolate workspace records.</div></div></div>
+<div class="grid g2 section">
+ <div class="card"><h3 style="margin-top:0">Team access</h3><div class="small">Invite colleagues into this workspace with owner-controlled permissions. Managers can add staff and read-only users; only owners can grant manager access.</div>
+  <div class="two section"><div><div class="label">Member email</div><input id="workspaceInviteEmail" type="email" maxlength="254" placeholder="colleague@company.com"></div><div><div class="label">Role</div><select id="workspaceInviteRole"><option value="staff">Staff</option><option value="read_only">Read-only</option><option value="manager">Manager (owner only)</option></select></div></div>
+  <div class="section"><button class="btn" onclick="inviteWorkspaceMember()">Send invitation</button> <button class="btn secondary" onclick="loadWorkspaceSecurity()">Refresh</button></div>
+  <div class="status" id="workspaceTeamStatus">Sign in as the workspace owner or a manager to manage access.</div><div id="workspaceMembers" class="section"></div>
+ </div>
+ <div class="card"><h3 style="margin-top:0">Audit trail</h3><div class="small">Recent administrative changes. The log records actor, action, target and changed field names, not customer field values.</div>
+  <div class="section"><button class="btn secondary" onclick="loadWorkspaceAudit()">Refresh audit log</button></div><div id="workspaceAudit" class="section small">Audit access is limited to workspace owners and managers.</div>
+ </div>
+ <div class="card"><h3 style="margin-top:0">Your workspace data</h3><p class="small">Download a JSON export of workspace records, booking data, support tickets, member access and audit entries. Export is limited to the workspace owner.</p>
+  <button class="btn secondary" onclick="exportWorkspaceData()">Export workspace data</button>
+ </div>
+ <div class="card"><h3 style="margin-top:0">Data deletion request</h3><p class="small">Submit a tracked request for workspace deletion. Requests are reviewed and fulfilled with backup/vendor retention checks; submitting does not immediately erase records.</p>
+  <button class="btn danger" onclick="requestWorkspaceDeletion()">Request workspace deletion</button><div class="status" id="privacyRequestStatus"></div>
+ </div>
+</div></section>
 </main></div><div id="toast" class="toast"></div>
 <div id="authModal" class="modal"><div class="box"><div class="row"><div><h2>EasyPilot Workspace</h2><div class="small">Create an account or sign in.</div></div><button class="btn secondary" onclick="closeAuth()">Close</button></div><div class="section"><div class="label">Email</div><input id="authEmail" type="email" placeholder="you@company.com"></div><div class="section"><div class="label">Password</div><input id="authPassword" type="password" placeholder="At least 6 characters"></div><div id="authMsg" class="notice section" style="display:none"></div><div class="section"><button class="btn" onclick="signIn()">Sign in</button><button class="btn secondary" style="margin-left:8px" onclick="signUp()">Create account</button></div><div class="small section">Cloud auth uses Supabase email/password authentication.</div></div></div>
 <script>
@@ -137,7 +153,7 @@ const $=id=>document.getElementById(id);
 const templatesData={invoice_intake:'Customer: ABC Manufacturing\nRequest: Automate invoice processing.\nCurrent process: Staff manually read invoices and enter invoice number, date, vendor, total amount and due date into Excel.\nVolume: 500 invoices per month.\nProblem: Data entry takes staff time and causes errors.\nDesired outcome: Extract invoice fields automatically, flag uncertain values, create a review task, and prepare approved data for the finance system.',customer_request:'Customer: Example Co\nRequest: We receive customer service requests by email and manually assign them.\nProblem: Requests are slow to triage and sometimes routed to the wrong team.\nDesired outcome: Classify requests, extract key information, and create the right follow-up tasks.',contract_intake:'Parties: Example Supplier and Example Co\nEffective date: 2026-01-01\nRenewal: Annual\nRequest: Review this contract intake and identify key dates, obligations, missing information and human-review items.',candidate_intake:'Candidate: Ananya Rao\nRole: Data Analyst\nExperience: 2 years\nSkills: Python, SQL, Excel, Tableau\nLocation: Chennai\nRequest: Create a recruiting intake record and follow-up tasks.'};
 function safe(v){return String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
 function toast(t){const x=$('toast');x.textContent=t;x.style.display='block';setTimeout(()=>x.style.display='none',2800)}
-function show(id){document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));$(id).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===id));if(id==='history')loadHistory();if(id==='tasks')loadTasks();if(id==='records')loadRecords();if(id==='bookings')loadBookings();if(id==='support')loadSupportTickets();if(id==='staffSupport')loadStaffTickets();if(id==='dashboard')refreshStats();scrollTo(0,0)}
+function show(id){document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));$(id).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===id));if(id==='history')loadHistory();if(id==='tasks')loadTasks();if(id==='records')loadRecords();if(id==='bookings')loadBookings();if(id==='support')loadSupportTickets();if(id==='staffSupport')loadStaffTickets();if(id==='dashboard')refreshStats();if(id==='settings')loadWorkspaceSecurity();scrollTo(0,0)}
 document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>show(b.dataset.view));
 function openAuth(){if(!cloudConfigured){show('settings');toast('Configure Supabase first using the two setup files.');return}$('authModal').classList.add('show')}
 function closeAuth(){$('authModal').classList.remove('show')}
@@ -149,9 +165,9 @@ async function signUp(){if(!supabaseClient)return;const email=$('authEmail').val
 async function signIn(){if(!supabaseClient)return;const email=$('authEmail').value.trim(),password=$('authPassword').value;const {data,error}=await supabaseClient.auth.signInWithPassword({email,password});if(error){showAuthMsg(error.message);return}session=data.session;closeAuth();refreshProfile();refreshAll();toast('Signed in to your workspace.')}
 async function signOut(){if(supabaseClient)await supabaseClient.auth.signOut();session=null;refreshProfile();refreshAll();toast('Signed out.')}
 function showAuthMsg(t){$('authMsg').style.display='block';$('authMsg').textContent=t}
-async function refreshAll(){await refreshStats();await loadHistory();await loadTasks();await loadRecords();await loadBookings()}
+async function refreshAll(){await refreshStats();await loadHistory();await loadTasks();await loadRecords();await loadBookings();await loadWorkspaceSecurity()}
 async function init(){try{const d=await api('/api/templates');$('templateGrid').innerHTML=d.templates.map(t=>`<div class="card template" onclick="startTemplate('${safe(t.id)}')"><div class="row"><h3 style="margin:0">${safe(t.name)}</h3><span class="pill ok">${safe(t.vertical)}</span></div><p class="muted">${safe(t.description)}</p><div class="small">Fields: ${safe(t.fields.join(', '))}</div></div>`).join('');$('templateSelect').innerHTML=d.templates.map(t=>`<option value="${safe(t.id)}">${safe(t.name)}</option>`).join('');await initCloud();const publicToken=new URLSearchParams(location.search).get('book');if(publicToken){await showPublicBooking(publicToken);return}startTemplate('invoice_intake');await refreshAll();const h=await api('/api/health');renderHealth(h)}catch(e){$('health').textContent=e.message}}
-function renderHealth(h){$('health').innerHTML=`Gemini: <b>${h.gemini?'configured':'missing'}</b><br>Model: <b>${safe(h.model)}</b><br>Mode: <b>${h.cloud?'Cloud workspace':'Local workspace'}</b><br>Saved runs visible: <b>${h.runs}</b>`}
+function renderHealth(h){$('health').innerHTML=`Gemini: <b>${h.gemini?'configured':'missing'}</b><br>Model: <b>${safe(h.model)}</b><br>Mode: <b>${h.cloud?'Cloud workspace':'Local workspace'}</b><br>Saved runs visible: <b>${h.runs}</b><br>Shared rate limiter: <b>${h.shared_rate_limit?'server key present':'not configured'}</b><br>Turnstile: <b>${h.turnstile?'configured':'not configured'}</b>`}
 function startTemplate(id){show('run');$('templateSelect').value=id;loadDemo()}
 function loadDemo(){const id=$('templateSelect').value;$('aiInput').value=templatesData[id]||'';toast('Demo input loaded.')}
 async function fileToBase64(file){const buf=await file.arrayBuffer();const bytes=new Uint8Array(buf);let out='',i=0;for(;i<bytes.length;i+=0x8000)out+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(out)}
@@ -406,6 +422,72 @@ function updatePublicEndHint(){
   const start=new Date($('publicStart').value);
   $('publicDuration').value=publicService.duration_minutes+' minutes';
 }
+
+async function loadWorkspaceSecurity(){
+ const members=$('workspaceMembers'),status=$('workspaceTeamStatus');
+ if(!members||!status)return;
+ if(!session||!cloudConfigured){status.textContent='Sign in to manage workspace settings.';members.innerHTML='';$('workspaceAudit').textContent='Sign in to view audit records.';return}
+ status.textContent='Checking workspace permissions…';
+ try{
+  const d=await api('/api/workspace/members');
+  status.textContent='Workspace owner: '+d.workspace_owner_id+' · Your role: '+d.my_role;
+  $('workspaceInviteRole').querySelector('option[value="manager"]').disabled=d.my_role!=='owner';
+  renderWorkspaceMembers(d.members||[]);
+ }catch(e){
+  status.textContent=e.message;members.innerHTML='<div class="notice">Only workspace owners and managers can manage members. Apply workspace_security_v1.sql in Supabase to enable this feature.</div>';
+ }
+}
+function renderWorkspaceMembers(items){
+ const host=$('workspaceMembers');
+ host.innerHTML=items.length?items.map(m=>{
+  const id=String(m.member_user_id||'');
+  const options=['manager','staff','read_only'].map(r=>'<option value="'+r+'" '+(m.role===r?'selected':'')+'>'+r.replace('_',' ')+'</option>').join('');
+  return '<div class="booking-item"><div class="row"><b>'+safe(m.email)+'</b><span class="pill '+(m.status==='active'?'ok':'neutral')+'">'+safe(m.status)+'</span></div><div class="small">'+safe(m.role)+' · Member ID '+safe(id)+'</div><div class="booking-actions"><select id="memberRole_'+id+'" style="max-width:180px">'+options+'</select><button class="btn secondary" onclick="changeWorkspaceMemberRole(\''+id+'\')">Save role</button><button class="btn '+(m.status==='active'?'danger':'secondary')+'" onclick="setWorkspaceMemberStatus(\''+id+'\',\''+(m.status==='active'?'revoked':'active')+'\')">'+(m.status==='active'?'Revoke':'Restore')+'</button></div></div>';
+ }).join(''):'<div class="empty">No invited team members yet.</div>';
+}
+async function inviteWorkspaceMember(){
+ const email=$('workspaceInviteEmail').value.trim(),role=$('workspaceInviteRole').value;
+ if(!email){toast('Enter a member email address.');return}
+ $('workspaceTeamStatus').textContent='Sending invitation…';
+ try{await api('/api/workspace/invite',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,role})});$('workspaceInviteEmail').value='';toast('Workspace invitation sent.');await loadWorkspaceSecurity()}
+ catch(e){$('workspaceTeamStatus').textContent=e.message;toast(e.message)}
+}
+async function changeWorkspaceMemberRole(id){
+ const role=$('memberRole_'+id).value;
+ try{await api('/api/workspace/member/update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({member_user_id:id,role,status:'active'})});toast('Member role updated.');await loadWorkspaceSecurity()}
+ catch(e){toast(e.message)}
+}
+async function setWorkspaceMemberStatus(id,status){
+ if(status==='revoked'&&!confirm('Revoke this member’s workspace access?'))return;
+ try{await api('/api/workspace/member/update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({member_user_id:id,status})});toast(status==='revoked'?'Workspace access revoked.':'Workspace access restored.');await loadWorkspaceSecurity()}
+ catch(e){toast(e.message)}
+}
+async function loadWorkspaceAudit(){
+ const host=$('workspaceAudit');if(!session){host.textContent='Sign in to view audit records.';return}
+ host.textContent='Loading audit records…';
+ try{
+  const d=await api('/api/audit');
+  host.innerHTML=d.items.length?'<div class="small">'+d.items.length+' recent events (maximum 200)</div>'+d.items.map(x=>'<div class="task"><b>'+safe(x.action.toUpperCase())+' · '+safe(x.target_type)+' #'+safe(x.target_id)+'</b><div class="small">'+safe(new Date(x.happened_at).toLocaleString())+' · '+safe(x.actor_role)+' · '+safe((x.changed_columns||[]).join(', '))+'</div></div>').join(''):'<div class="empty">No audit events yet.</div>';
+ }catch(e){host.textContent=e.message}
+}
+async function exportWorkspaceData(){
+ if(!session){openAuth();return}
+ try{
+  const response=await fetch('/api/data/export',{headers:authHeaders()});
+  if(!response.ok){let d={};try{d=await response.json()}catch{}throw new Error(d.error||'Export failed.')}
+  const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=url;a.download='easypilot-workspace-export.json';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+  toast('Workspace export downloaded.');
+ }catch(e){toast(e.message)}
+}
+async function requestWorkspaceDeletion(){
+ if(!session){openAuth();return}
+ if(!confirm('Submit a request for deletion of this entire workspace? It will be reviewed; this does not immediately erase data.'))return;
+ const note=prompt('Optional note for the support team:')||'';
+ try{const d=await api('/api/data/deletion-request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({note})});$('privacyRequestStatus').textContent='Deletion request #'+d.request.id+' submitted for review.';toast('Deletion request recorded.')}
+ catch(e){$('privacyRequestStatus').textContent=e.message;toast(e.message)}
+}
+
 async function showPublicBooking(token){
   publicToken=token;
   document.body.classList.add('public-mode');
@@ -425,6 +507,7 @@ async function showPublicBooking(token){
     if(publicService.support_email)legalLinks.push('<a style="color:#fff" href="mailto:'+safe(publicService.support_email)+'">Contact</a>');
     $('publicLegalLinks').innerHTML=legalLinks.join(' · ');
     $('publicPrivacyAck').checked=false;
+    window.easyPilotTurnstileToken='';turnstileWidgetId=null;setupTurnstile();
     publicPrivacyVersion=publicService.privacy_notice_version||'v1';
     $('publicServiceDescription').textContent=(publicService.description||publicService.booking_type+' booking')+' · '+publicService.duration_minutes+' minutes';
     $('publicDuration').value=publicService.duration_minutes+' minutes';
@@ -443,7 +526,7 @@ async function submitPublicBooking(){
   if(!$('publicStart').value||Number.isNaN(start.getTime())){toast('Choose a valid date and time.');return}
   const end=new Date(start.getTime()+Number(publicService.duration_minutes)*60000);
   if(!$('publicPrivacyAck').checked){toast('Please acknowledge the privacy notice.');return}
-  const payload={token:publicToken,customer_name:$('publicCustomerName').value.trim(),customer_email:$('publicCustomerEmail').value.trim(),customer_phone:$('publicCustomerPhone').value.trim(),starts_at:start.toISOString(),ends_at:end.toISOString(),quantity:Number($('publicQuantity').value||1),notes:$('publicNotes').value.trim(),privacy_notice_version:publicPrivacyVersion,privacy_acknowledged:true};
+  const payload={token:publicToken,customer_name:$('publicCustomerName').value.trim(),customer_email:$('publicCustomerEmail').value.trim(),customer_phone:$('publicCustomerPhone').value.trim(),starts_at:start.toISOString(),ends_at:end.toISOString(),quantity:Number($('publicQuantity').value||1),notes:$('publicNotes').value.trim(),privacy_notice_version:publicPrivacyVersion,privacy_acknowledged:true,captcha_token:window.easyPilotTurnstileToken||''};
   const button=$('publicSubmit');button.disabled=true;button.textContent='Submitting…';
   try{
     const response=await fetch('/api/public/bookings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
