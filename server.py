@@ -49,7 +49,7 @@ API_KEY = read_secret(KEY_FILE)
 SUPABASE_URL = read_secret(SUPA_URL_FILE).rstrip('/')
 SUPABASE_KEY = read_secret(SUPA_KEY_FILE)
 SUPABASE_SERVER_KEY = (os.environ.get('SUPABASE_SECRET_KEY', '') or os.environ.get('SUPABASE_SERVICE_ROLE_KEY', '')).strip()
-PUBLIC_APP_URL = os.environ.get('PUBLIC_APP_URL', 'http://localhost:3000').rstrip('/')
+PUBLIC_APP_URL = os.environ.get('PUBLIC_APP_URL', '').strip().rstrip('/')
 SMTP_HOST = os.environ.get('SMTP_HOST', '').strip()
 SMTP_PORT = int(os.environ.get('SMTP_PORT', '587'))
 SMTP_USERNAME = os.environ.get('SMTP_USERNAME', '').strip()
@@ -417,12 +417,6 @@ def create_stripe_checkout(booking, service, public_token):
         raise RuntimeError('Could not reach Stripe: '+str(e.reason))
     if not data.get('id') or not data.get('url'):
         raise RuntimeError('Stripe did not return a Checkout URL.')
-    attached=supa_public('rpc/ep_attach_checkout_session',{
-        'p_confirmation_token':booking['public_confirmation_token'],
-        'p_checkout_session_id':data['id']
-    })
-    if attached is False:
-        raise RuntimeError('Could not attach the secure Checkout session to the booking.')
     return data
 
 def verify_stripe_signature(payload, header):
@@ -519,8 +513,14 @@ def create_public_booking(body):
     if float(result.get('price_total',0) or 0)>0 and STRIPE_CONFIGURED:
         try:
             checkout=create_stripe_checkout(result,service,public_token)
+            supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
+                       {'stripe_session_id':checkout['id']},{'Prefer':'return=minimal'})
         except Exception:
-            supa_public('rpc/ep_cancel_public_booking',{'p_confirmation_token':result['public_confirmation_token']})
+            try:
+                supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
+                           {'status':'cancelled','payment_status':'failed'},{'Prefer':'return=minimal'})
+            except Exception as cleanup_error:
+                print('[EasyPilot] Could not release failed Checkout booking:',str(cleanup_error)[:300])
             raise
     start_text=str(result.get('starts_at',starts_at))
     if checkout:
