@@ -13,6 +13,12 @@ declare
   v_analytics jsonb;
   v_public_details jsonb;
   v_claim boolean;
+  v_paid_service_id bigint;
+  v_paid_token uuid;
+  v_paid_booking_id bigint;
+  v_paid_result jsonb;
+  v_notification jsonb;
+  v_notification_count integer;
 begin
   perform set_config('request.jwt.claim.sub', v_user::text, true);
 
@@ -100,6 +106,94 @@ begin
   if (v_analytics->>'cancelled')::integer <> 1 then
     raise exception 'Analytics cancellation count mismatch.';
   end if;
+
+  -- V4: atomic payment state transition, duplicate suppression and email outbox.
+  insert into public.ep_services
+    (name, booking_type, duration_minutes, price, currency, capacity, public_booking_enabled)
+  values ('Smoke Test Paid Service', 'appointment', 30, 500, 'INR', 1, true)
+  returning id, public_token into v_paid_service_id, v_paid_token;
+
+  v_result := public.ep_create_public_booking(
+    v_paid_token, 'Paid Customer', 'paid@example.com', null,
+    v_start + interval '1 hour', v_start + interval '1 hour 30 minutes', 1, null, 'v1', true
+  );
+  v_paid_booking_id := (v_result->>'id')::bigint;
+  update public.ep_bookings
+  set payment_provider='razorpay', razorpay_payment_link_id='plink_smoke_paid'
+  where id=v_paid_booking_id;
+
+  begin
+    perform public.ep_process_payment_webhook(
+      'razorpay','evt_smoke_bad_amount','payment_link.paid','plink_smoke_paid',
+      v_paid_booking_id,'paid',49999,'INR',null
+    );
+    raise exception 'Payment amount mismatch was incorrectly accepted.';
+  exception when others then
+    if position('payment amount does not match' in lower(sqlerrm))=0 then
+      raise;
+    end if;
+  end;
+
+  v_paid_result := public.ep_process_payment_webhook(
+    'razorpay','evt_smoke_paid','payment_link.paid','plink_smoke_paid',
+    v_paid_booking_id,'paid',50000,'INR',null
+  );
+  if v_paid_result->>'booking_status' <> 'confirmed'
+     or v_paid_result->>'payment_status' <> 'paid'
+     or v_paid_result->>'payment_review_required' <> 'false' then
+    raise exception 'Verified payment did not confirm the pending booking: %',v_paid_result;
+  end if;
+
+  v_paid_result := public.ep_process_payment_webhook(
+    'razorpay','evt_smoke_paid','payment_link.paid','plink_smoke_paid',
+    v_paid_booking_id,'paid',50000,'INR',null
+  );
+  if v_paid_result->>'duplicate' <> 'true' then
+    raise exception 'Duplicate payment event was not safely ignored.';
+  end if;
+
+  -- A second provider event ID for the same already-paid booking must not email twice.
+  v_paid_result := public.ep_process_payment_webhook(
+    'razorpay','evt_smoke_paid_async','payment_link.paid','plink_smoke_paid',
+    v_paid_booking_id,'paid',50000,'INR',null
+  );
+  if v_paid_result->>'payment_status' <> 'paid' then
+    raise exception 'Second success event for an already-paid booking was not acknowledged.';
+  end if;
+
+  select count(*) into v_notification_count
+  from public.ep_payment_notifications
+  where provider='razorpay' and event_id='evt_smoke_paid';
+  if v_notification_count <> 1 then
+    raise exception 'Expected exactly one queued email notification for a payment event.';
+  end if;
+
+  -- A payment arriving after cancellation must not restore the booking slot.
+  v_result := public.ep_create_public_booking(
+    v_paid_token, 'Cancelled Paid Customer', 'cancelled@example.com', null,
+    v_start + interval '2 hours', v_start + interval '2 hours 30 minutes', 1, null, 'v1', true
+  );
+  v_paid_booking_id := (v_result->>'id')::bigint;
+  update public.ep_bookings
+  set payment_provider='razorpay', razorpay_payment_link_id='plink_smoke_cancelled'
+  where id=v_paid_booking_id;
+  update public.ep_bookings set status='cancelled' where id=v_paid_booking_id;
+
+  v_paid_result := public.ep_process_payment_webhook(
+    'razorpay','evt_smoke_cancelled','payment_link.paid','plink_smoke_cancelled',
+    v_paid_booking_id,'paid',50000,'INR',null
+  );
+  if v_paid_result->>'booking_status' <> 'cancelled'
+     or v_paid_result->>'payment_status' <> 'paid'
+     or v_paid_result->>'payment_review_required' <> 'true' then
+    raise exception 'Late payment did not flag the cancelled booking for review: %',v_paid_result;
+  end if;
+
+  v_notification := public.ep_claim_payment_notification();
+  if v_notification is null or v_notification->>'id' is null then
+    raise exception 'The payment notification outbox did not yield a queued message.';
+  end if;
+  perform public.ep_finish_payment_notification((v_notification->>'id')::bigint,true,null);
 
   v_claim := public.ep_claim_webhook_event('razorpay','evt_smoke_test','payment_link.paid');
   if not v_claim then

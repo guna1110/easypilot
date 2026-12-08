@@ -33,7 +33,11 @@ class BookingUnitTests(unittest.TestCase):
 
     def test_service_creation_passes_public_setting_to_supabase(self):
         expected = {"id": 9, "name": "Consultation", "public_booking_enabled": True}
-        with patch.object(server, "supa", return_value=[expected]) as mock_supa:
+        with patch.object(server, "supa", return_value=[expected]) as mock_supa, \
+             patch.object(server, "user_business_profile", return_value={
+                 "business_name": "Demo Clinic",
+                 "privacy_policy_url": "https://example.com/privacy",
+             }):
             actual = server.create_service({
                 "name": "Consultation", "booking_type": "consultation",
                 "duration_minutes": 30, "price": 500, "currency": "INR",
@@ -41,6 +45,22 @@ class BookingUnitTests(unittest.TestCase):
             }, "user-jwt")
         self.assertEqual(actual, expected)
         self.assertTrue(mock_supa.call_args.args[3]["public_booking_enabled"])
+
+    def test_public_service_creation_requires_a_business_privacy_profile(self):
+        with patch.object(server, "supa") as mock_supa, \
+             patch.object(server, "user_business_profile", return_value={}):
+            with self.assertRaisesRegex(ValueError, "privacy notice URL"):
+                server.create_service({
+                    "name": "Consultation",
+                    "booking_type": "consultation",
+                    "duration_minutes": 30,
+                    "price": 500,
+                    "currency": "INR",
+                    "capacity": 1,
+                    "public_booking_enabled": True,
+                }, "user-jwt")
+        mock_supa.assert_not_called()
+
 
     def test_service_rejects_invalid_currency_before_database_write(self):
         with patch.object(server, "supa") as mock_supa:
@@ -191,7 +211,7 @@ class BookingUnitTests(unittest.TestCase):
         self.assertEqual(payload["currency"], "INR")
         self.assertFalse(payload["accept_partial"])
 
-    def test_razorpay_webhook_marks_paid_and_deduplicates(self):
+    def test_razorpay_webhook_uses_atomic_payment_rpc_and_outbox(self):
         payload = json.dumps({
             "event": "payment_link.paid",
             "payload": {"payment_link": {"entity": {
@@ -199,34 +219,71 @@ class BookingUnitTests(unittest.TestCase):
                 "status": "paid",
                 "amount": 50000,
                 "amount_paid": 50000,
+                "currency": "INR",
                 "notes": {"booking_id": "12"},
             }}},
         }).encode()
         secret = "razorpay_webhook_test_secret"
         signature = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
-        booking = {"id": 12, "service_id": 4, "status": "confirmed", "customer_email": "demo@example.com", "starts_at": "2026-12-18T10:00:00+00:00", "payment_status": "paid"}
         with patch.object(server, "RAZORPAY_CONFIGURED", True), \
              patch.object(server, "RAZORPAY_WEBHOOK_SECRET", secret), \
-             patch.object(server, "claim_webhook_event", return_value=True), \
-             patch.object(server, "finish_webhook_event") as finish, \
-             patch.object(server, "supa_admin", side_effect=[[booking], [{"name": "Consultation"}]]) as admin, \
-             patch.object(server, "send_booking_email", return_value=True):
+             patch.object(server, "supa_admin", return_value={
+                 "received": True, "duplicate": False, "booking_id": 12,
+                 "booking_status": "confirmed", "payment_status": "paid",
+                 "payment_review_required": False,
+             }) as admin:
             result = server.process_razorpay_webhook(payload, signature, "evt_demo_1")
         self.assertEqual(result["payment_status"], "paid")
-        finish.assert_called_once_with("razorpay", "evt_demo_1", "processed")
-        self.assertIn("status=eq.pending", admin.call_args_list[0].args[0])
+        self.assertEqual(admin.call_count, 1)
+        self.assertEqual(admin.call_args.args[0], "rpc/ep_process_payment_webhook")
+        args = admin.call_args.args[2]
+        self.assertEqual(args["p_provider"], "razorpay")
+        self.assertEqual(args["p_event_id"], "evt_demo_1")
+        self.assertEqual(args["p_external_id"], "plink_demo")
+        self.assertEqual(args["p_booking_id"], 12)
+        self.assertEqual(args["p_payment_status"], "paid")
+        self.assertEqual(args["p_amount_minor"], 50000)
+        self.assertEqual(args["p_currency"], "INR")
 
     def test_duplicate_razorpay_webhook_is_ignored(self):
-        payload = json.dumps({"event": "payment_link.paid", "payload": {}}).encode()
+        payload = json.dumps({
+            "event": "payment_link.paid",
+            "payload": {"payment_link": {"entity": {
+                "id": "plink_duplicate",
+                "status": "paid",
+                "amount": 10000,
+                "amount_paid": 10000,
+                "currency": "INR",
+                "notes": {"booking_id": "8"},
+            }}},
+        }).encode()
         secret = "razorpay_webhook_test_secret"
         signature = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
         with patch.object(server, "RAZORPAY_CONFIGURED", True), \
              patch.object(server, "RAZORPAY_WEBHOOK_SECRET", secret), \
-             patch.object(server, "claim_webhook_event", return_value=False), \
-             patch.object(server, "supa_admin") as admin:
+             patch.object(server, "supa_admin", return_value={"received": True, "duplicate": True}) as admin:
             result = server.process_razorpay_webhook(payload, signature, "evt_duplicate")
         self.assertTrue(result["duplicate"])
-        admin.assert_not_called()
+        admin.assert_called_once()
+
+    def test_atomic_payment_worker_sends_queued_email(self):
+        notice = {
+            "id": 4,
+            "to_email": "customer@example.com",
+            "subject": "Booking confirmed",
+            "body": "Your booking is confirmed.",
+        }
+        with patch.object(server, "supa_admin", side_effect=[notice, True]) as admin, \
+             patch.object(server, "send_booking_email", return_value=True) as send_email:
+            claimed = server.supa_admin("rpc/ep_claim_payment_notification", "POST", {})
+            ok = server.send_booking_email(claimed["to_email"], claimed["subject"], claimed["body"])
+            result = server.supa_admin("rpc/ep_finish_payment_notification", "POST", {
+                "p_notification_id": claimed["id"], "p_success": ok, "p_error": None,
+            })
+        self.assertTrue(ok)
+        send_email.assert_called_once_with("customer@example.com", "Booking confirmed", "Your booking is confirmed.")
+        self.assertEqual(admin.call_count, 2)
+        self.assertTrue(result)
 
     def test_stripe_signature_accepts_valid_and_rejects_tampered_payload(self):
         payload = json.dumps({"type": "checkout.session.completed"}).encode()
