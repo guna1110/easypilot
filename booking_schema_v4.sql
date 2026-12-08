@@ -50,6 +50,7 @@ declare
   v_payment_provider text;
   v_service_currency text;
   v_expected_minor bigint;
+  v_already_paid boolean := false;
 begin
   if p_provider not in ('stripe','razorpay') then
     raise exception 'Unsupported payment provider.';
@@ -102,6 +103,7 @@ begin
   if not found then
     raise exception 'No matching EasyPilot booking exists for this payment event.';
   end if;
+  v_already_paid := (v_booking.payment_status='paid');
 
   if p_payment_status='paid' then
     select currency into v_service_currency from public.ep_services where id=v_booking.service_id;
@@ -150,6 +152,11 @@ begin
     v_body := 'The payment link expired or was cancelled. Your booking request has been released.';
   else
     -- Late failure/expiry events cannot alter an already confirmed booking.
+    v_subject := null;
+    v_body := null;
+  end if;
+
+  if v_already_paid then
     v_subject := null;
     v_body := null;
   end if;
