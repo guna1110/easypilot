@@ -113,3 +113,14 @@ Run `booking_schema_v4.sql` after V3. Payment webhooks verify the provider signa
 The Help & Support area provides product FAQs and authenticated support tickets. Customers can submit a request, review its status, and read a reply when the support team adds one. Ticket reads are isolated with Supabase row-level security; support staff changes must be made through trusted service-role tooling, not a public browser endpoint.
 
 Apply `support_schema_v1.sql` after `booking_schema_v4.sql` before using the support ticket feature. Payments remain scheduled for the final commercial-readiness stage.
+
+## Staff support inbox configuration
+
+The staff inbox is hidden from ordinary customer accounts. To authorize support agents, set these server-side Render environment variables:
+
+- `SUPPORT_ADMIN_EMAILS`: comma-separated list of exact, verified Supabase account email addresses allowed to use the staff inbox.
+- `SUPABASE_SECRET_KEY`: a Supabase secret key for server-side database access, or use the legacy `SUPABASE_SERVICE_ROLE_KEY` variable.
+
+Never put either value in frontend code, a public repository file, or a customer-facing setup form. The server validates the signed-in user's identity against Supabase Auth and the email allowlist before every staff operation. The staff inbox reads and updates tickets with the server credential; customers continue to read only their own tickets under row-level security.
+
+After setting the variables in Render, redeploy the service. Use the authorized Supabase account to sign in; the **Staff Inbox** navigation item appears only when the server confirms access. If the staff credential or allowlist is missing, staff operations remain unavailable and customer ticket access is unaffected.
