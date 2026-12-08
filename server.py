@@ -1292,6 +1292,12 @@ class Handler(SimpleHTTPRequestHandler):
                 if token and SUPABASE_URL and SUPABASE_KEY:
                     cloud=True; runs=user_runs(token)
                 self.send_json(200,{'ok':True,'cloud':cloud,'gemini':bool(API_KEY),'model':MODEL,'runs':len(runs),'shared_rate_limit':bool(SUPABASE_SERVER_KEY),'turnstile':bool(TURNSTILE_SECRET_KEY and TURNSTILE_SITE_KEY)}); return
+            if path=='/api/customer/booking' and not self.rate_limit('/api/customer/booking'):
+                return
+            if path=='/api/customer/booking':
+                qs=parse_qs(urlsplit(self.path).query)
+                booking=get_customer_booking(qs.get('token',[''])[0])
+                self.send_json(200,{'ok':True,'booking':booking}); return
             if path=='/api/public/service' and not self.rate_limit('/api/public/service'):
                 return
             if path=='/api/public/service':
@@ -1346,7 +1352,7 @@ class Handler(SimpleHTTPRequestHandler):
         path=self.path.split('?',1)[0]
         if path in RATE_LIMITS and not self.rate_limit(path):
             return
-        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/stripe/webhook','/api/razorpay/webhook','/api/business-profile','/api/support/tickets','/api/admin/support/update','/api/workspace/invite','/api/workspace/member/update','/api/data/deletion-request'}
+        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/customer/booking/manage','/api/stripe/webhook','/api/razorpay/webhook','/api/business-profile','/api/support/tickets','/api/admin/support/update','/api/workspace/invite','/api/workspace/member/update','/api/data/deletion-request'}
         if path not in allowed: self.send_json(404,{'error':'Not found'}); return
         try:
             raw_body=self.read_json_body(path)
@@ -1381,8 +1387,16 @@ class Handler(SimpleHTTPRequestHandler):
                 profile=save_business_profile(body,token)
                 self.send_json(200,{'ok':True,'profile':profile}); return
             if path=='/api/public/bookings':
-                result=create_public_booking(body)
+                remote_ip=self.client_address[0]
+                if TRUST_PROXY_HEADERS:
+                    forwarded=self.headers.get('X-Forwarded-For','')
+                    if forwarded.strip():
+                        remote_ip=forwarded.split(',')[-1].strip() or remote_ip
+                result=create_public_booking(body,remote_ip)
                 self.send_json(201,{'ok':True,**result}); return
+            if path=='/api/customer/booking/manage':
+                result=manage_customer_booking(body)
+                self.send_json(200,{'ok':True,**result}); return
             if path in {'/api/services','/api/bookings','/api/bookings/status','/api/services/public'}:
                 require_cloud(token)
                 if path=='/api/services':
