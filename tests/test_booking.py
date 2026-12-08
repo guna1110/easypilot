@@ -219,6 +219,7 @@ class BookingUnitTests(unittest.TestCase):
                 "status": "paid",
                 "amount": 50000,
                 "amount_paid": 50000,
+                "currency": "INR",
                 "notes": {"booking_id": "12"},
             }}},
         }).encode()
@@ -245,7 +246,17 @@ class BookingUnitTests(unittest.TestCase):
         self.assertEqual(args["p_currency"], "INR")
 
     def test_duplicate_razorpay_webhook_is_ignored(self):
-        payload = json.dumps({"event": "payment_link.paid", "payload": {}}).encode()
+        payload = json.dumps({
+            "event": "payment_link.paid",
+            "payload": {"payment_link": {"entity": {
+                "id": "plink_duplicate",
+                "status": "paid",
+                "amount": 10000,
+                "amount_paid": 10000,
+                "currency": "INR",
+                "notes": {"booking_id": "8"},
+            }}},
+        }).encode()
         secret = "razorpay_webhook_test_secret"
         signature = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
         with patch.object(server, "RAZORPAY_CONFIGURED", True), \
