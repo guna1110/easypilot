@@ -599,7 +599,7 @@ async function showPublicBooking(token){
     $('publicPrivacyAck').checked=false;
     window.easyPilotTurnstileToken='';turnstileWidgetId=null;setupTurnstile();
     publicPrivacyVersion=publicService.privacy_notice_version||'v1';
-    $('publicServiceDescription').textContent=(publicService.description||publicService.booking_type+' booking')+' · '+publicService.duration_minutes+' minutes · Cancellation/rescheduling cut-off: '+Number(publicService.cancellation_cutoff_minutes??1440)+' minutes before start';
+    $('publicServiceDescription').textContent=(publicService.description||publicService.booking_type+' booking')+' · '+publicService.duration_minutes+' minutes · Cancel until '+Number(publicService.cancellation_cutoff_minutes??1440)+' minutes before start · Reschedule until '+Number(publicService.reschedule_cutoff_minutes??1440)+' minutes before start';
     $('publicDuration').value=publicService.duration_minutes+' minutes';
     $('publicQuantity').max=publicService.capacity;
     setPublicStartDefault();updatePublicTotal();
