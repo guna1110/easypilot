@@ -136,8 +136,7 @@ begin
     'quantity',v_booking.quantity,
     'price_total',v_booking.price_total,
     'status',v_booking.status,
-    'payment_status',v_booking.payment_status,
-    'public_confirmation_token',v_booking.public_confirmation_token
+    'payment_status',v_booking.payment_status
   );
 end;
 $$;
@@ -227,6 +226,6 @@ revoke all on function public.ep_booking_analytics() from public;
 
 grant execute on function public.ep_get_public_service(uuid) to anon, authenticated;
 grant execute on function public.ep_create_public_booking(uuid,text,text,text,timestamptz,timestamptz,integer,text) to anon, authenticated;
-grant execute on function public.ep_attach_checkout_session(uuid,text) to anon;
-grant execute on function public.ep_cancel_public_booking(uuid) to anon;
+grant execute on function public.ep_attach_checkout_session(uuid,text) to service_role;
+grant execute on function public.ep_cancel_public_booking(uuid) to service_role;
 grant execute on function public.ep_booking_analytics() to authenticated;
