@@ -11,10 +11,11 @@ Apply these SQL files in the Supabase SQL Editor in order, if they have not alre
 5. `booking_schema_v4.sql`
 6. `support_schema_v1.sql`
 7. `workspace_security_v1.sql`
+8. `booking_schema_v5.sql`
 
-The migration is additive and preserves existing `user_id` ownership for existing single-user workspaces. It adds an owner-centric workspace membership table; invited users share the owner's existing data only while their membership is active. An inactive/revoked membership does not fall back to a personal workspace.
+The workspace migration is additive and preserves existing `user_id` ownership for existing single-user workspaces. Booking self-service and duplicate-request protection are added by the subsequent `booking_schema_v5.sql` migration. It adds an owner-centric workspace membership table; invited users share the owner's existing data only while their membership is active. An inactive/revoked membership does not fall back to a personal workspace.
 
-The migration also replaces RLS policies and booking RPCs. Do not invite staff until the migration has been applied and verified. The GitHub PostgreSQL CI suite applies every migration from an empty database and runs the workspace isolation smoke tests.
+The workspace migration also replaces RLS policies and booking RPCs. Do not invite staff until the migration has been applied and verified. The application keeps the legacy booking creation path available until the V5 booking migration is present; customer cancellation/rescheduling and duplicate-request protection remain disabled until V5 is applied. The GitHub PostgreSQL CI suite applies every migration from an empty database and runs the workspace isolation smoke tests.
 
 ## Workspace roles
 

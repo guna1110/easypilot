@@ -5,6 +5,7 @@ import hmac
 import math
 import os
 import re
+import secrets
 import smtplib
 import sqlite3
 import threading
@@ -232,8 +233,21 @@ def require_cloud(token):
     if not (SUPABASE_URL and SUPABASE_KEY):
         raise RuntimeError('Supabase is not configured.')
 
+def _missing_booking_v5_service_columns(error):
+    message=str(error).lower()
+    return ('cancellation_cutoff_minutes' in message or 'reschedule_cutoff_minutes' in message) and (
+        'pgrst204' in message or 'schema cache' in message or 'does not exist' in message
+    )
+
+
 def user_services(token):
-    return supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,public_booking_enabled,public_token,created_at&order=name.asc', token)
+    try:
+        return supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,cancellation_cutoff_minutes,reschedule_cutoff_minutes,is_active,public_booking_enabled,public_token,created_at&order=name.asc', token)
+    except RuntimeError as error:
+        if not _missing_booking_v5_service_columns(error):
+            raise
+        # Keep legacy booking pages usable while the V5 schema is being applied.
+        return supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,public_booking_enabled,public_token,created_at&order=name.asc', token)
 
 def user_bookings(token):
     return supa('ep_bookings?select=id,service_id,customer_name,customer_email,customer_phone,starts_at,ends_at,quantity,price_total,status,payment_status,payment_provider,payment_review_required,notes,created_at,ep_services(name,booking_type,currency)&order=starts_at.desc&limit=500', token)
@@ -255,6 +269,8 @@ def create_service(body, token):
     try:
         duration = int(body.get('duration_minutes', 60))
         capacity = int(body.get('capacity', 1))
+        cancellation_cutoff = int(body.get('cancellation_cutoff_minutes', 1440))
+        reschedule_cutoff = int(body.get('reschedule_cutoff_minutes', 1440))
         price = float(body.get('price', 0))
     except (TypeError, ValueError):
         raise ValueError('Duration, capacity and price must be valid numbers.')
@@ -268,6 +284,8 @@ def create_service(body, token):
         raise ValueError('Duration must be between 1 and 43,200 minutes.')
     if capacity < 1 or capacity > 100000:
         raise ValueError('Capacity must be between 1 and 100,000.')
+    if cancellation_cutoff < 0 or cancellation_cutoff > 43200 or reschedule_cutoff < 0 or reschedule_cutoff > 43200:
+        raise ValueError('Cancellation and rescheduling cut-offs must be between 0 and 43,200 minutes.')
     if not math.isfinite(price) or price < 0 or price > 999999999:
         raise ValueError('Price must be a valid non-negative amount.')
     if not re.fullmatch(r'[A-Z]{3}', currency):
@@ -279,12 +297,21 @@ def create_service(body, token):
             raise ValueError('Save your business name and an HTTPS privacy notice URL before enabling public bookings.')
     service_payload={'name':name,'booking_type':booking_type,'description':description,
                      'duration_minutes':duration,'price':price,'currency':currency,
-                     'capacity':capacity,'public_booking_enabled':public_enabled}
+                     'capacity':capacity,'cancellation_cutoff_minutes':cancellation_cutoff,
+                     'reschedule_cutoff_minutes':reschedule_cutoff,'public_booking_enabled':public_enabled}
     owner_id=workspace_owner_for_write(token)
     if owner_id:
         service_payload['user_id']=owner_id
-    rows = supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,created_at',
-                token, 'POST', service_payload, {'Prefer':'return=representation'})
+    try:
+        rows = supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,cancellation_cutoff_minutes,reschedule_cutoff_minutes,is_active,created_at',
+                    token, 'POST', service_payload, {'Prefer':'return=representation'})
+    except RuntimeError as error:
+        if not _missing_booking_v5_service_columns(error):
+            raise
+        service_payload.pop('cancellation_cutoff_minutes',None)
+        service_payload.pop('reschedule_cutoff_minutes',None)
+        rows = supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,created_at',
+                    token, 'POST', service_payload, {'Prefer':'return=representation'})
     if not rows:
         raise RuntimeError('Supabase did not return the new service.')
     return rows[0]
@@ -562,7 +589,7 @@ def export_workspace_data(token):
         'runs':supa('ep_runs?select=*&order=created_at.desc&limit=5000',token),
         'tasks':supa('ep_tasks?select=*&order=created_at.desc&limit=10000',token),
         'services':supa('ep_services?select=*&order=created_at.asc&limit=5000',token),
-        'bookings':supa('ep_bookings?select=*&order=created_at.desc&limit=10000',token),
+        'bookings':supa('ep_bookings?select=id,service_id,customer_name,customer_email,customer_phone,starts_at,ends_at,quantity,price_total,status,payment_status,payment_provider,payment_review_required,notes,privacy_notice_version,privacy_acknowledged_at,created_at&order=created_at.desc&limit=10000',token),
         'business_profile':supa('ep_business_profiles?select=*',token),
         'support_tickets':supa('ep_support_tickets?select=*&order=created_at.desc&limit=5000',token)
     }
@@ -593,9 +620,9 @@ def request_data_deletion(body, token):
 
 
 def verify_turnstile(token, remote_ip=''):
-    if not TURNSTILE_SECRET_KEY:
+    if not TURNSTILE_SECRET_KEY or not TURNSTILE_SITE_KEY:
         if TURNSTILE_REQUIRED:
-            raise RuntimeError('Turnstile protection is required but TURNSTILE_SECRET_KEY is not configured.')
+            raise RuntimeError('Turnstile is required but TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY must both be configured.')
         return True
     if not token or len(str(token))>4096:
         raise ValueError('Complete the anti-bot check before submitting this booking.')
@@ -843,8 +870,19 @@ def process_razorpay_webhook(payload, signature, event_id):
     )
 
 
-def create_public_booking(body):
-    verify_turnstile(body.get('captcha_token',''))
+def _booking_manage_url(raw_token):
+    if not PUBLIC_APP_URL or not PUBLIC_APP_URL.startswith('https://'):
+        raise RuntimeError('PUBLIC_APP_URL must be set to the production HTTPS URL before issuing customer booking links.')
+    return PUBLIC_APP_URL+'/?manage='+raw_token
+
+
+def _booking_request_fingerprint(values):
+    canonical=json.dumps(values,sort_keys=True,separators=(',',':'),ensure_ascii=False)
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+
+def create_public_booking(body, remote_ip=''):
+    verify_turnstile(body.get('captcha_token',''),remote_ip)
 
     public_token=valid_public_token(body.get('token'))
     service=supa_public('rpc/ep_get_public_service',{'p_public_token':public_token})
@@ -867,8 +905,11 @@ def create_public_booking(body):
         raise ValueError('Enter a valid email address.')
     if len(customer_phone)>40 or len(notes)>2000:
         raise ValueError('Phone or notes field is too long.')
-    try: quantity=int(body.get('quantity',1))
-    except (TypeError,ValueError): raise ValueError('Quantity must be a whole number.')
+    try:
+        quantity=int(body.get('quantity',1))
+        idempotency_key=str(uuid.UUID(str(body.get('idempotency_key',''))))
+    except (TypeError,ValueError):
+        raise ValueError('A valid booking request key and quantity are required.')
     starts_at=normalize_booking_datetime(body.get('starts_at'),'Start')
     ends_at=normalize_booking_datetime(body.get('ends_at'),'End')
     start_dt=datetime.fromisoformat(starts_at); end_dt=datetime.fromisoformat(ends_at)
@@ -886,45 +927,141 @@ def create_public_booking(body):
     duration=round((end_dt-start_dt).total_seconds()/60)
     if duration!=int(service.get('duration_minutes',60)):
         raise ValueError('The selected time range does not match this service duration.')
-    result=supa_public('rpc/ep_create_public_booking',{
+
+    request_values={
+        'service_token':public_token,'customer_name':customer_name,
+        'customer_email':customer_email.lower(),'customer_phone':customer_phone,
+        'starts_at':starts_at,'ends_at':ends_at,'quantity':quantity,'notes':notes,
+        'privacy_notice_version':privacy_version
+    }
+    fingerprint=_booking_request_fingerprint(request_values)
+    idempotency_hash=hashlib.sha256(idempotency_key.encode('utf-8')).hexdigest()
+    raw_management_token=secrets.token_urlsafe(32)
+    management_hash=hashlib.sha256(raw_management_token.encode('utf-8')).hexdigest()
+    new_rpc_payload={
         'p_public_token':public_token,'p_customer_name':customer_name,'p_customer_email':customer_email,
         'p_customer_phone':customer_phone or None,'p_starts_at':starts_at,'p_ends_at':ends_at,
         'p_quantity':quantity,'p_notes':notes or None,
-        'p_privacy_notice_version':privacy_version,'p_privacy_acknowledged':True
-    })
+        'p_privacy_notice_version':privacy_version,'p_privacy_acknowledged':True,
+        'p_idempotency_key_hash':idempotency_hash,'p_request_fingerprint':fingerprint,
+        'p_management_token_hash':management_hash
+    }
+    try:
+        management_url=_booking_manage_url(raw_management_token)
+        result=supa_public('rpc/ep_create_public_booking',new_rpc_payload)
+        customer_self_service_enabled=True
+    except RuntimeError as error:
+        message=str(error).lower()
+        missing_v5_rpc=('ep_create_public_booking' in message and (
+            'pgrst202' in message or 'could not find the function' in message or 'does not exist' in message
+        ))
+        if not missing_v5_rpc:
+            raise
+        # Keep public booking creation live during deployment. Until the V5
+        # migration is installed, legacy RPC bookings do not have a manage link.
+        legacy_payload={k:v for k,v in new_rpc_payload.items()
+                        if k not in {'p_idempotency_key_hash','p_request_fingerprint','p_management_token_hash'}}
+        result=supa_public('rpc/ep_create_public_booking',legacy_payload)
+        management_url=''
+        customer_self_service_enabled=False
     if not isinstance(result,dict) or not result.get('id'):
         raise RuntimeError('Supabase did not return the new booking.')
     checkout=None
-    try:
-        if float(result.get('price_total',0) or 0)>0 and provider=='razorpay':
-            checkout=create_razorpay_payment_link(result,service,public_token)
-            supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
-                       {'razorpay_payment_link_id':checkout['id'],'payment_provider':'razorpay'},
-                       {'Prefer':'return=minimal'})
-        elif float(result.get('price_total',0) or 0)>0 and provider=='stripe':
-            checkout=create_stripe_checkout(result,service,public_token)
-            supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
-                       {'stripe_session_id':checkout['id'],'payment_provider':'stripe'},
-                       {'Prefer':'return=minimal'})
-    except Exception:
+    # Preserve the existing payment provider flow only for a new booking.
+    # A retried request must never create a second payment object.
+    if not result.get('idempotent_replay'):
         try:
-            supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
-                       {'status':'cancelled','payment_status':'failed'},{'Prefer':'return=minimal'})
-        except Exception as cleanup_error:
-            print('[EasyPilot] Could not release failed payment booking:',str(cleanup_error)[:300])
-        raise
+            if float(result.get('price_total',0) or 0)>0 and provider=='razorpay':
+                checkout=create_razorpay_payment_link(result,service,public_token)
+                supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
+                           {'razorpay_payment_link_id':checkout['id'],'payment_provider':'razorpay'},
+                           {'Prefer':'return=minimal'})
+            elif float(result.get('price_total',0) or 0)>0 and provider=='stripe':
+                checkout=create_stripe_checkout(result,service,public_token)
+                supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
+                           {'stripe_session_id':checkout['id'],'payment_provider':'stripe'},
+                           {'Prefer':'return=minimal'})
+        except Exception:
+            try:
+                supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
+                           {'status':'cancelled','payment_status':'failed'},{'Prefer':'return=minimal'})
+            except Exception as cleanup_error:
+                print('[EasyPilot] Could not release failed payment booking:',str(cleanup_error)[:300])
+            raise
     start_text=str(result.get('starts_at',starts_at))
     checkout_url=(checkout or {}).get('short_url') or (checkout or {}).get('url')
     if checkout_url:
-        body_text='Your booking request has been received. Complete payment to confirm it.\n\nService: '+service['name']+'\\nStart: '+start_text+'\\nPayment: '+checkout_url
+        body_text=('Your booking request has been received. Complete payment to confirm it.\n\n'
+                   +'Service: '+service['name']+'\nStart: '+start_text+'\nPayment: '+checkout_url
+                   +(('\nManage your booking: '+management_url) if customer_self_service_enabled else ''))
     else:
-        body_text='Your booking request has been received and is awaiting business confirmation.\\n\\nService: '+service['name']+'\\nStart: '+start_text
+        body_text=('Your booking request has been received and is awaiting business confirmation.\n\n'
+                   +'Service: '+service['name']+'\nStart: '+start_text
+                   +(('\nManage or cancel this booking: '+management_url) if customer_self_service_enabled else
+                     '\nContact the business to change this booking.'))
     email_sent=send_booking_email(customer_email,'EasyPilot booking request received',body_text)
-    return {'booking_reference':result['id'],'status':'pending','payment_required':float(result.get('price_total',0) or 0)>0,
+    business_email_sent=send_booking_email(
+        service.get('support_email',''),'New booking request: '+str(service.get('name','EasyPilot booking')),
+        'A customer submitted a booking request.\nService: '+str(service.get('name','EasyPilot booking'))+
+        '\nStart: '+start_text+'\nReference: '+str(result['id'])
+    )
+    return {'booking_reference':result['id'],'status':result.get('status','pending'),
+            'payment_required':float(result.get('price_total',0) or 0)>0,
             'payment_configured':bool(checkout_url),'payment_provider':provider,
             'checkout_url':checkout_url,'email_sent':email_sent,
+            'business_email_sent':business_email_sent,'management_url':management_url or None,
+            'customer_self_service_enabled':customer_self_service_enabled,
+            'idempotent_replay':bool(result.get('idempotent_replay')),
             'message':'Complete payment to confirm your booking.' if checkout_url else 'Your request is pending business confirmation.'}
 
+
+def get_customer_booking(management_token):
+    token=str(management_token or '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{40,100}',token):
+        raise ValueError('This booking-management link is invalid.')
+    digest=hashlib.sha256(token.encode('utf-8')).hexdigest()
+    result=supa_admin('rpc/ep_get_customer_booking','POST',{'p_management_token_hash':digest})
+    if not isinstance(result,dict) or not result.get('booking_reference'):
+        raise ValueError('This booking-management link is invalid or expired.')
+    return result
+
+
+def manage_customer_booking(body):
+    token=str(body.get('token','')).strip()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{40,100}',token):
+        raise ValueError('This booking-management link is invalid.')
+    action=str(body.get('action','')).strip().lower()
+    if action not in {'cancel','reschedule'}:
+        raise ValueError('Choose cancel or reschedule.')
+    starts_at=ends_at=None
+    if action=='reschedule':
+        starts_at=normalize_booking_datetime(body.get('starts_at'),'Start')
+        ends_at=normalize_booking_datetime(body.get('ends_at'),'End')
+    raw_new_token=secrets.token_urlsafe(32)
+    new_hash=hashlib.sha256(raw_new_token.encode('utf-8')).hexdigest()
+    old_hash=hashlib.sha256(token.encode('utf-8')).hexdigest()
+    result=supa_admin('rpc/ep_manage_customer_booking','POST',{
+        'p_management_token_hash':old_hash,'p_action':action,
+        'p_new_starts_at':starts_at,'p_new_ends_at':ends_at,
+        'p_new_management_token_hash':new_hash
+    })
+    if not isinstance(result,dict) or not result.get('booking_reference'):
+        raise RuntimeError('The booking could not be updated.')
+    manage_url=_booking_manage_url(raw_new_token)
+    action_text='cancelled' if action=='cancel' else 'rescheduled'
+    time_text=str(result.get('starts_at',''))
+    email_body=('Your booking has been '+action_text+'.\nService: '+str(result.get('service_name','EasyPilot booking'))+
+                '\nStatus: '+str(result.get('status',''))+'\nStart: '+time_text+
+                '\nUpdated booking link: '+manage_url)
+    customer_sent=send_booking_email(result.get('customer_email',''),
+        'Your EasyPilot booking was '+action_text,email_body)
+    business_sent=send_booking_email(result.get('business_support_email',''),
+        'Customer booking '+action_text+': '+str(result.get('service_name','EasyPilot booking')),
+        'A customer '+action_text+' a booking.\nService: '+str(result.get('service_name','EasyPilot booking'))+
+        '\nReference: '+str(result.get('booking_reference'))+'\nNew start: '+time_text)
+    result.pop('customer_email',None);result.pop('business_support_email',None);result.pop('customer_name',None)
+    return {**result,'management_url':manage_url,'customer_notification_sent':customer_sent,
+            'business_notification_sent':business_sent,'action':action_text}
 
 
 def user_support_tickets(token):
@@ -1100,6 +1237,8 @@ RATE_LIMITS = {
     '/api/admin/support/update': (20, RATE_LIMIT_WINDOW_SECONDS),
     '/api/public/service': (RATE_LIMIT_PUBLIC_LOOKUPS, RATE_LIMIT_WINDOW_SECONDS),
     '/api/public/bookings': (RATE_LIMIT_PUBLIC_BOOKINGS, RATE_LIMIT_WINDOW_SECONDS),
+    '/api/customer/booking': (20, RATE_LIMIT_WINDOW_SECONDS),
+    '/api/customer/booking/manage': (5, RATE_LIMIT_WINDOW_SECONDS),
     '/api/analyze': (RATE_LIMIT_ANALYSIS, RATE_LIMIT_WINDOW_SECONDS),
     '/api/analyze-file': (max(2, RATE_LIMIT_ANALYSIS // 2), RATE_LIMIT_WINDOW_SECONDS)
 }
@@ -1144,6 +1283,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('X-Frame-Options','DENY')
         self.send_header('Referrer-Policy','strict-origin-when-cross-origin')
         self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()')
+        if urlsplit(self.path).path in {'/','/index.html'}:
+            self.send_header('Cache-Control','no-store')
         self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co https://challenges.cloudflare.com; frame-src 'self' https://challenges.cloudflare.com; form-action 'self' https://checkout.stripe.com; base-uri 'self'; frame-ancestors 'none'; object-src 'none'")
         super().end_headers()
     def send_json(self,status,payload):
@@ -1193,6 +1334,12 @@ class Handler(SimpleHTTPRequestHandler):
                 if token and SUPABASE_URL and SUPABASE_KEY:
                     cloud=True; runs=user_runs(token)
                 self.send_json(200,{'ok':True,'cloud':cloud,'gemini':bool(API_KEY),'model':MODEL,'runs':len(runs),'shared_rate_limit':bool(SUPABASE_SERVER_KEY),'turnstile':bool(TURNSTILE_SECRET_KEY and TURNSTILE_SITE_KEY)}); return
+            if path=='/api/customer/booking' and not self.rate_limit('/api/customer/booking'):
+                return
+            if path=='/api/customer/booking':
+                qs=parse_qs(urlsplit(self.path).query)
+                booking=get_customer_booking(qs.get('token',[''])[0])
+                self.send_json(200,{'ok':True,'booking':booking}); return
             if path=='/api/public/service' and not self.rate_limit('/api/public/service'):
                 return
             if path=='/api/public/service':
@@ -1247,7 +1394,7 @@ class Handler(SimpleHTTPRequestHandler):
         path=self.path.split('?',1)[0]
         if path in RATE_LIMITS and not self.rate_limit(path):
             return
-        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/stripe/webhook','/api/razorpay/webhook','/api/business-profile','/api/support/tickets','/api/admin/support/update','/api/workspace/invite','/api/workspace/member/update','/api/data/deletion-request'}
+        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/customer/booking/manage','/api/stripe/webhook','/api/razorpay/webhook','/api/business-profile','/api/support/tickets','/api/admin/support/update','/api/workspace/invite','/api/workspace/member/update','/api/data/deletion-request'}
         if path not in allowed: self.send_json(404,{'error':'Not found'}); return
         try:
             raw_body=self.read_json_body(path)
@@ -1282,8 +1429,16 @@ class Handler(SimpleHTTPRequestHandler):
                 profile=save_business_profile(body,token)
                 self.send_json(200,{'ok':True,'profile':profile}); return
             if path=='/api/public/bookings':
-                result=create_public_booking(body)
+                remote_ip=self.client_address[0]
+                if TRUST_PROXY_HEADERS:
+                    forwarded=self.headers.get('X-Forwarded-For','')
+                    if forwarded.strip():
+                        remote_ip=forwarded.split(',')[-1].strip() or remote_ip
+                result=create_public_booking(body,remote_ip)
                 self.send_json(201,{'ok':True,**result}); return
+            if path=='/api/customer/booking/manage':
+                result=manage_customer_booking(body)
+                self.send_json(200,{'ok':True,**result}); return
             if path in {'/api/services','/api/bookings','/api/bookings/status','/api/services/public'}:
                 require_cloud(token)
                 if path=='/api/services':

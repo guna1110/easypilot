@@ -66,7 +66,7 @@ begin
 
   v_result := public.ep_create_public_booking(
     v_public_token, 'Public Customer', 'public@example.com', null,
-    v_start, v_start + interval '30 minutes', 1, null, 'v1', true
+    v_start, v_start + interval '30 minutes', 1, null, 'v1', true, repeat('1',64), repeat('2',64), repeat('3',64)
   );
 
   if v_result->>'status' <> 'pending' then
@@ -80,7 +80,7 @@ begin
   begin
     perform public.ep_create_public_booking(
       v_public_token, 'Second Public Customer', 'second@example.com', null,
-      v_start, v_start + interval '30 minutes', 1, null, 'v1', true
+      v_start, v_start + interval '30 minutes', 1, null, 'v1', true, repeat('4',64), repeat('5',64), repeat('6',64)
     );
     raise exception 'Public capacity smoke test failed: an overbooking was accepted.';
   exception when others then
@@ -93,7 +93,7 @@ begin
 
   v_result := public.ep_create_public_booking(
     v_public_token, 'Replacement Customer', 'replacement@example.com', null,
-    v_start, v_start + interval '30 minutes', 1, null, 'v1', true
+    v_start, v_start + interval '30 minutes', 1, null, 'v1', true, repeat('7',64), repeat('8',64), repeat('9',64)
   );
   if v_result->>'status' <> 'pending' then
     raise exception 'Capacity was not released after cancellation.';
@@ -115,7 +115,7 @@ begin
 
   v_result := public.ep_create_public_booking(
     v_paid_token, 'Paid Customer', 'paid@example.com', null,
-    v_start + interval '1 hour', v_start + interval '1 hour 30 minutes', 1, null, 'v1', true
+    v_start + interval '1 hour', v_start + interval '1 hour 30 minutes', 1, null, 'v1', true, repeat('a',64), repeat('b',64), repeat('c',64)
   );
   v_paid_booking_id := (v_result->>'id')::bigint;
   update public.ep_bookings
@@ -171,7 +171,7 @@ begin
   -- A payment arriving after cancellation must not restore the booking slot.
   v_result := public.ep_create_public_booking(
     v_paid_token, 'Cancelled Paid Customer', 'cancelled@example.com', null,
-    v_start + interval '2 hours', v_start + interval '2 hours 30 minutes', 1, null, 'v1', true
+    v_start + interval '2 hours', v_start + interval '2 hours 30 minutes', 1, null, 'v1', true, repeat('d',64), repeat('e',64), repeat('f',64)
   );
   v_paid_booking_id := (v_result->>'id')::bigint;
   update public.ep_bookings

@@ -29,6 +29,7 @@ class BookingUnitTests(unittest.TestCase):
             "quantity": 1,
             "privacy_notice_version": "v1",
             "privacy_acknowledged": True,
+            "idempotency_key": "d15c8b79-0f7c-4d18-a8a9-e7c5fd9b7d01",
         }
 
     def test_service_creation_passes_public_setting_to_supabase(self):
@@ -88,14 +89,118 @@ class BookingUnitTests(unittest.TestCase):
         with patch.object(server, "supa_public", side_effect=[service, booking]) as public_call, \
              patch.object(server, "send_booking_email", return_value=False), \
              patch.object(server, "STRIPE_CONFIGURED", False), \
-             patch.object(server, "RAZORPAY_CONFIGURED", False):
+             patch.object(server, "RAZORPAY_CONFIGURED", False), \
+             patch.object(server, "PAYMENT_PROVIDER", "manual"), \
+             patch.object(server, "PUBLIC_APP_URL", "https://easypilot.example.com"):
             result = server.create_public_booking(self.base_public_body(starts_at, ends_at))
         self.assertEqual(result["booking_reference"], 101)
         self.assertEqual(result["status"], "pending")
         self.assertTrue(result["payment_required"])
         self.assertFalse(result["payment_configured"])
         self.assertNotIn("public_confirmation_token", result)
+        self.assertTrue(result["management_url"].startswith("https://easypilot.example.com/?manage="))
         self.assertEqual(public_call.call_count, 2)
+        rpc_body=public_call.call_args_list[1].args[1]
+        self.assertRegex(rpc_body["p_idempotency_key_hash"],r"^[0-9a-f]{64}$")
+        self.assertRegex(rpc_body["p_request_fingerprint"],r"^[0-9a-f]{64}$")
+        self.assertRegex(rpc_body["p_management_token_hash"],r"^[0-9a-f]{64}$")
+
+    def test_turnstile_requires_both_keys_when_enforced(self):
+        with patch.object(server, "TURNSTILE_SITE_KEY", ""), \
+             patch.object(server, "TURNSTILE_SECRET_KEY", "secret"), \
+             patch.object(server, "TURNSTILE_REQUIRED", True):
+            with self.assertRaisesRegex(RuntimeError, "SITE_KEY"):
+                server.verify_turnstile("captcha-response")
+
+    def test_turnstile_accepts_valid_response_and_passes_remote_ip(self):
+        response=MagicMock()
+        response.__enter__.return_value.read.return_value=b'{"success":true}'
+        with patch.object(server, "TURNSTILE_SITE_KEY", "site-key"), \
+             patch.object(server, "TURNSTILE_SECRET_KEY", "secret-key"), \
+             patch.object(server, "TURNSTILE_REQUIRED", True), \
+             patch.object(server, "urlopen", return_value=response) as open_url:
+            self.assertTrue(server.verify_turnstile("captcha-response", "203.0.113.5"))
+        request=open_url.call_args.args[0]
+        payload=request.data.decode()
+        self.assertIn("secret=secret-key",payload)
+        self.assertIn("response=captcha-response",payload)
+        self.assertIn("remoteip=203.0.113.5",payload)
+
+    def test_turnstile_rejects_invalid_response(self):
+        response=MagicMock()
+        response.__enter__.return_value.read.return_value=b'{"success":false}'
+        with patch.object(server, "TURNSTILE_SITE_KEY", "site-key"), \
+             patch.object(server, "TURNSTILE_SECRET_KEY", "secret-key"), \
+             patch.object(server, "TURNSTILE_REQUIRED", True), \
+             patch.object(server, "urlopen", return_value=response):
+            with self.assertRaisesRegex(PermissionError, "verification failed"):
+                server.verify_turnstile("invalid")
+
+    def test_customer_booking_token_is_hashed_before_lookup(self):
+        token="a"*43
+        expected=hashlib.sha256(token.encode()).hexdigest()
+        booking={"booking_reference":88,"status":"confirmed"}
+        with patch.object(server, "supa_admin", return_value=booking) as admin_call:
+            result=server.get_customer_booking(token)
+        self.assertEqual(result,booking)
+        self.assertEqual(admin_call.call_args.args[0],"rpc/ep_get_customer_booking")
+        self.assertEqual(admin_call.call_args.args[2]["p_management_token_hash"],expected)
+
+    def test_public_booking_uses_legacy_rpc_until_v5_migration_is_applied(self):
+        starts_at, ends_at = self.future_times(30)
+        service = {
+            "id": 9, "name": "Demo Consultation", "booking_type": "appointment",
+            "duration_minutes": 30, "price": 0, "currency": "INR",
+            "capacity": 1, "privacy_notice_version": "v1",
+        }
+        booking = {
+            "id": 102, "starts_at": starts_at, "ends_at": ends_at,
+            "price_total": 0, "status": "pending", "payment_status": "not_required",
+        }
+        missing_v5 = RuntimeError("Supabase public booking error 404: PGRST202 Could not find the function public.ep_create_public_booking in the schema cache")
+        with patch.object(server, "supa_public", side_effect=[service, missing_v5, booking]) as public_call, \
+             patch.object(server, "send_booking_email", return_value=False), \
+             patch.object(server, "PAYMENT_PROVIDER", "manual"), \
+             patch.object(server, "STRIPE_CONFIGURED", False), \
+             patch.object(server, "RAZORPAY_CONFIGURED", False), \
+             patch.object(server, "PUBLIC_APP_URL", "https://easypilot.example.com"):
+            result = server.create_public_booking(self.base_public_body(starts_at, ends_at))
+        self.assertEqual(result["booking_reference"], 102)
+        self.assertFalse(result["customer_self_service_enabled"])
+        self.assertIsNone(result["management_url"])
+        legacy_payload = public_call.call_args_list[2].args[1]
+        self.assertNotIn("p_idempotency_key_hash", legacy_payload)
+        self.assertNotIn("p_management_token_hash", legacy_payload)
+
+    def test_service_listing_falls_back_when_v5_columns_are_not_yet_installed(self):
+        with patch.object(server, "supa", side_effect=[
+            RuntimeError("PGRST204 Could not find cancellation_cutoff_minutes in schema cache"),
+            []
+        ]) as mock_supa:
+            result = server.user_services("user-jwt")
+        self.assertEqual(result, [])
+        self.assertIn("cancellation_cutoff_minutes", mock_supa.call_args_list[0].args[0])
+        self.assertNotIn("cancellation_cutoff_minutes", mock_supa.call_args_list[1].args[0])
+
+    def test_service_creation_falls_back_when_v5_columns_are_not_yet_installed(self):
+        expected = {"id": 12, "name": "Legacy-compatible service"}
+        calls=[]
+        def fake_supa(path, token, method, payload, extra):
+            calls.append((path,dict(payload)))
+            if len(calls)==1:
+                raise RuntimeError("PGRST204 Could not find cancellation_cutoff_minutes in schema cache")
+            return [expected]
+        with patch.object(server, "SUPABASE_SERVER_KEY", ""), \
+             patch.object(server, "supa", side_effect=fake_supa):
+            result = server.create_service({
+                "name": "Legacy-compatible service", "booking_type": "appointment",
+                "duration_minutes": 30, "price": 0, "currency": "INR",
+                "capacity": 1, "public_booking_enabled": False,
+                "cancellation_cutoff_minutes": 120, "reschedule_cutoff_minutes": 90,
+            }, "user-jwt")
+        self.assertEqual(result, expected)
+        self.assertIn("cancellation_cutoff_minutes", calls[0][1])
+        self.assertNotIn("cancellation_cutoff_minutes", calls[1][1])
 
     def test_public_booking_requires_privacy_acknowledgement(self):
         starts_at, ends_at = self.future_times(30)

@@ -55,3 +55,10 @@ The database migration preserves existing owner `user_id` records and applies me
 ## CI evidence
 
 GitHub Actions applies the SQL migrations to a clean PostgreSQL 16 database, runs Python/frontend tests, and executes booking plus workspace security smoke tests. Passing CI does not prove that the production Supabase project has been migrated or that third-party credentials work.
+
+
+## Customer booking self-service V5
+
+The V5 migration and application UI add private, expiring customer management links for booking lookup/cancellation/rescheduling, service-configurable policy windows, capacity-safe rescheduling, and database-enforced idempotency for repeated public requests. See `docs/CUSTOMER_BOOKING_SELF_SERVICE.md`.
+
+Production activation requires applying `booking_schema_v5.sql` after `workspace_security_v1.sql`. Turnstile and SMTP remain separate hosting configurations. Cancellation of a paid booking preserves the paid payment state and raises a manual review flag; it does not issue a refund. Payment ledger, refunds and reconciliation remain deferred.
