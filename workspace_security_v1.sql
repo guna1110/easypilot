@@ -332,13 +332,13 @@ begin
   v_owner := coalesce((v_new->>'user_id')::uuid, (v_old->>'user_id')::uuid,
                       (v_new->>'owner_user_id')::uuid, (v_old->>'owner_user_id')::uuid);
   if v_owner is null then
-    return coalesce(NEW, OLD);
+    if TG_OP = 'DELETE' then return OLD; else return NEW; end if;
   end if;
   v_id := coalesce(v_new->>'id', v_old->>'id', v_owner::text);
   if TG_OP = 'INSERT' then
-    select array_agg(key order by key) into v_changed from jsonb_object_keys(v_new) as key;
+    select array_agg(k.key order by k.key) into v_changed from jsonb_object_keys(v_new) as k(key);
   elsif TG_OP = 'DELETE' then
-    select array_agg(key order by key) into v_changed from jsonb_object_keys(v_old) as key;
+    select array_agg(k.key order by k.key) into v_changed from jsonb_object_keys(v_old) as k(key);
   else
     select array_agg(n.key order by n.key) into v_changed
     from jsonb_each(v_new) n
@@ -352,9 +352,9 @@ begin
     case when v_actor is null then 'system' else public.ep_current_workspace_role() end,
     lower(TG_OP), TG_TABLE_NAME, v_id, coalesce(v_changed,'{}'::text[])
   );
-  return coalesce(NEW, OLD);
+  if TG_OP = 'DELETE' then return OLD; else return NEW; end if;
 end;
-$$;
+$;
 revoke all on function public.ep_write_audit_record() from public, anon, authenticated;
 grant execute on function public.ep_write_audit_record() to service_role;
 
