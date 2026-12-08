@@ -315,7 +315,7 @@ revoke all on function public.ep_create_public_booking(
 ) from public, anon, authenticated;
 grant execute on function public.ep_create_public_booking(
   uuid,text,text,text,timestamptz,timestamptz,integer,text,text,boolean,text,text,text
-) to anon, authenticated, service_role;
+) to service_role;
 
 revoke all on function public.ep_get_customer_booking(text) from public, anon, authenticated;
 revoke all on function public.ep_manage_customer_booking(text,text,timestamptz,timestamptz,text) from public, anon, authenticated;

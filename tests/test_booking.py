@@ -75,7 +75,7 @@ class BookingUnitTests(unittest.TestCase):
         normalized = server.normalize_booking_datetime("2026-12-15T10:00:00+05:30", "Start")
         self.assertTrue(normalized.endswith("+00:00"))
 
-    def test_public_booking_creates_pending_request_and_sends_no_secret_to_customer(self):
+    def test_public_booking_creates_pending_request_and_uses_server_only_rpc(self):
         starts_at, ends_at = self.future_times(30)
         service = {
             "id": 9, "name": "Demo Consultation", "booking_type": "appointment",
@@ -86,7 +86,8 @@ class BookingUnitTests(unittest.TestCase):
             "id": 101, "starts_at": starts_at, "ends_at": ends_at,
             "price_total": 500, "status": "pending", "payment_status": "unpaid",
         }
-        with patch.object(server, "supa_public", side_effect=[service, booking]) as public_call, \
+        with patch.object(server, "supa_public", return_value=service) as public_call, \
+             patch.object(server, "supa_admin", return_value=booking) as admin_call, \
              patch.object(server, "send_booking_email", return_value=False), \
              patch.object(server, "STRIPE_CONFIGURED", False), \
              patch.object(server, "RAZORPAY_CONFIGURED", False), \
@@ -99,11 +100,16 @@ class BookingUnitTests(unittest.TestCase):
         self.assertFalse(result["payment_configured"])
         self.assertNotIn("public_confirmation_token", result)
         self.assertTrue(result["management_url"].startswith("https://easypilot.example.com/?manage="))
-        self.assertEqual(public_call.call_count, 2)
-        rpc_body=public_call.call_args_list[1].args[1]
+        self.assertEqual(public_call.call_count, 1)
+        self.assertEqual(public_call.call_args.args[0], "rpc/ep_get_public_service")
+        self.assertEqual(admin_call.call_count, 1)
+        self.assertEqual(admin_call.call_args.args[0], "rpc/ep_create_public_booking")
+        self.assertEqual(admin_call.call_args.args[1], "POST")
+        rpc_body=admin_call.call_args.args[2]
         self.assertRegex(rpc_body["p_idempotency_key_hash"],r"^[0-9a-f]{64}$")
         self.assertRegex(rpc_body["p_request_fingerprint"],r"^[0-9a-f]{64}$")
         self.assertRegex(rpc_body["p_management_token_hash"],r"^[0-9a-f]{64}$")
+
 
     def test_turnstile_requires_both_keys_when_enforced(self):
         with patch.object(server, "TURNSTILE_SITE_KEY", ""), \
@@ -146,31 +152,6 @@ class BookingUnitTests(unittest.TestCase):
         self.assertEqual(admin_call.call_args.args[0],"rpc/ep_get_customer_booking")
         self.assertEqual(admin_call.call_args.args[2]["p_management_token_hash"],expected)
 
-    def test_public_booking_uses_legacy_rpc_until_v5_migration_is_applied(self):
-        starts_at, ends_at = self.future_times(30)
-        service = {
-            "id": 9, "name": "Demo Consultation", "booking_type": "appointment",
-            "duration_minutes": 30, "price": 0, "currency": "INR",
-            "capacity": 1, "privacy_notice_version": "v1",
-        }
-        booking = {
-            "id": 102, "starts_at": starts_at, "ends_at": ends_at,
-            "price_total": 0, "status": "pending", "payment_status": "not_required",
-        }
-        missing_v5 = RuntimeError("Supabase public booking error 404: PGRST202 Could not find the function public.ep_create_public_booking in the schema cache")
-        with patch.object(server, "supa_public", side_effect=[service, missing_v5, booking]) as public_call, \
-             patch.object(server, "send_booking_email", return_value=False), \
-             patch.object(server, "PAYMENT_PROVIDER", "manual"), \
-             patch.object(server, "STRIPE_CONFIGURED", False), \
-             patch.object(server, "RAZORPAY_CONFIGURED", False), \
-             patch.object(server, "PUBLIC_APP_URL", "https://easypilot.example.com"):
-            result = server.create_public_booking(self.base_public_body(starts_at, ends_at))
-        self.assertEqual(result["booking_reference"], 102)
-        self.assertFalse(result["customer_self_service_enabled"])
-        self.assertIsNone(result["management_url"])
-        legacy_payload = public_call.call_args_list[2].args[1]
-        self.assertNotIn("p_idempotency_key_hash", legacy_payload)
-        self.assertNotIn("p_management_token_hash", legacy_payload)
 
     def test_service_listing_falls_back_when_v5_columns_are_not_yet_installed(self):
         with patch.object(server, "supa", side_effect=[

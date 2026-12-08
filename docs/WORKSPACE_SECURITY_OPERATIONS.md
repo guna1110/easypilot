@@ -12,11 +12,12 @@ Apply these SQL files in the Supabase SQL Editor in order, if they have not alre
 6. `support_schema_v1.sql`
 7. `workspace_security_v1.sql`
 8. `booking_schema_v5.sql`
-9. `product_feedback_v1.sql`
+9. `booking_rpc_server_only_v1.sql`
+10. `product_feedback_v1.sql`
 
 The workspace migration is additive and preserves existing `user_id` ownership for existing single-user workspaces. Booking self-service and duplicate-request protection are added by the subsequent `booking_schema_v5.sql` migration. It adds an owner-centric workspace membership table; invited users share the owner's existing data only while their membership is active. An inactive/revoked membership does not fall back to a personal workspace.
 
-The workspace migration also replaces RLS policies and booking RPCs. Do not invite staff until the migration has been applied and verified. The application keeps the legacy booking creation path available until the V5 booking migration is present; customer cancellation/rescheduling and duplicate-request protection remain disabled until V5 is applied. The GitHub PostgreSQL CI suite applies every migration from an empty database and runs the workspace isolation smoke tests.
+The workspace migration also replaces RLS policies and booking RPCs. It has been applied to the Easypilot production project, along with `booking_schema_v5.sql`. The application calls the booking-creation RPC through the server-only Supabase secret; `booking_rpc_server_only_v1.sql` removes direct `anon` and `authenticated` execute access so clients cannot bypass Turnstile or shared throttling. The GitHub PostgreSQL CI suite applies every migration from an empty database and runs the workspace isolation and booking self-service smoke tests.
 
 ## Workspace roles
 
@@ -39,7 +40,7 @@ Owners and managers can view the latest 200 events in Workspace → Audit trail.
 
 ## Shared rate limiting
 
-Public booking lookups, public booking submissions, AI analysis, file analysis and support-ticket creation use the Postgres-backed shared rate-limit RPC when the server-only Supabase secret key is configured and this migration has been applied. The bucket stores a SHA-256 digest of route and client IP rather than the raw IP address. The process-local limiter remains a fallback if the migration/RPC is unavailable; that fallback is not consistent across instances and must not be treated as production-grade distributed protection.
+Public service lookups, public booking submissions, AI analysis, file analysis and support-ticket creation use the Postgres-backed shared rate-limit RPC when the server-only Supabase secret key is configured and the workspace migration is applied. Booking submission is accepted only through the EasyPilot server, which enforces Turnstile and the shared limiter before calling the service-role-only RPC. The bucket stores a SHA-256 digest of route and client IP rather than the raw IP address. The process-local limiter remains a fallback if the migration/RPC is unavailable; that fallback is not consistent across instances and must not be treated as production-grade distributed protection.
 
 The service prunes old shared buckets through `ep_prune_rate_limit_buckets()`. Schedule this service-role-only RPC from a trusted maintenance job, or periodically remove buckets older than two days using the Supabase SQL Editor.
 
@@ -65,7 +66,8 @@ Staff replies are sent by email only when SMTP is configured in Render. If SMTP 
 
 ## Launch checks still required
 
-- Run this migration on the production Supabase project.
+- Apply `booking_rpc_server_only_v1.sql` to production after the application release that calls the booking-creation RPC with the server-only secret.
+- Configure the remaining Turnstile keys in Render and verify valid and invalid challenge flows.
 - Configure Turnstile production keys and test both a valid challenge and an invalid/expired challenge.
 - Configure SMTP and verify support/booking email delivery.
 - Configure and test Supabase backup retention and a restore drill in a non-production project.
@@ -80,4 +82,4 @@ This guide documents application controls; it is not a claim of a penetration te
 
 The public `/status` page exposes application and Supabase availability checks without exposing credentials. AI and email indicators report whether the relevant server-side configuration exists; they do not run test completions or send test emails.
 
-Signed-in customers can submit general, bug, feature or experience feedback with an optional rating. RLS restricts customers to their own feedback history. Authorized support agents can review the latest 200 entries through the Staff Inbox. Apply `product_feedback_v1.sql` after `booking_schema_v5.sql`.
+Signed-in customers can submit general, bug, feature or experience feedback with an optional rating. RLS restricts customers to their own feedback history. Authorized support agents can review the latest 200 entries through the Staff Inbox. Apply `product_feedback_v1.sql` after `booking_rpc_server_only_v1.sql`.
