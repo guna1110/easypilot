@@ -1,27 +1,57 @@
 # EasyPilot Product Readiness Roadmap
 
-## Current delivery order (payments last)
+## Delivery status — payments remain last
 
-1. Customer support centre — FAQs, authenticated support tickets, private ticket history, staff reply/status fields.
-2. Onboarding and activation — guided first-run checklist, sample workflow, workspace setup validation.
-3. Reliability and operations — health checks, structured diagnostics, backup/restore test, error monitoring and incident runbooks.
-4. Security and customer trust — tenant isolation verification, role-based access, CAPTCHA/distributed abuse controls, audit trail, export/deletion and retention controls.
-5. Customer success — usage reporting, service status page, feedback collection, help documentation and support response targets.
-6. Commercial launch — pricing/plan limits, payment ledger and reconciliation, refunds, tax/invoice workflow, then Razorpay/Stripe integration and live-mode verification.
+The following application work is implemented in the `feature/workspace-security-privacy` branch and is subject to the passing CI run, production migration and deployment checks:
+
+1. Customer support centre — authenticated tickets, customer-only ticket history, staff inbox, role-verified staff replies and optional SMTP reply notifications.
+2. Guided onboarding — first-run checklist, workspace setup links and pilot guidance.
+3. Workspace security — owner/manager/staff/read-only membership roles, server-issued invitations, revocation, role checks, RLS-aware data access and workspace-aware booking RPCs.
+4. Audit and privacy foundation — trigger-based metadata audit log, owner-only JSON export and tracked deletion requests.
+5. Abuse controls — shared Postgres rate-limit buckets and optional Cloudflare Turnstile verification on public bookings.
+6. Operations documentation — workspace security guide, privacy request handling and incident response runbook.
+
+## Production activation steps
+
+- Apply `workspace_security_v1.sql` in the production Supabase project after `support_schema_v1.sql`.
+- Verify shared rate limiting by running the new migration smoke tests against a staging Supabase project; check that Render logs do not show the local-fallback warning.
+- Set the production `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` and `TURNSTILE_REQUIRED=true` values in Render, then test valid, invalid and expired challenges.
+- Configure SMTP if support-reply email notifications are required.
+- Configure Supabase backup retention and complete a restore drill in a non-production project.
+- Configure uptime/error alerts, an incident owner, custom domain/TLS and any required WAF/edge protection.
+- Review and fulfil privacy requests against actual vendor and backup retention policies; the application records requests but does not silently purge data.
+- Keep payments, refunds and settlement reconciliation out of this release.
 
 ## Customer support V1
 
-- Signed-in users can submit support tickets and see only their own tickets.
+- Signed-in users can create tickets and see only tickets belonging to their authenticated account.
 - Ticket categories: account, billing, workflow, booking, bug, feature and general.
-- Priorities: normal and high.
-- Staff reply and status fields are reserved for trusted service-role support tooling; no public ticket mutation endpoint is exposed.
-- FAQ content is informational and should be kept aligned with actual product behavior.
+- Staff authorization is verified server-side using the exact configured staff allowlist and a server-only Supabase credential.
+- Staff replies/status changes are persisted. Email notifications are attempted only when SMTP is configured; ticket history remains the durable customer channel.
+- Staff inbox currently loads the latest 200 tickets. Search/status filtering applies to that loaded set.
 
-## Deployment notes
+## Workspace role model
 
-- Apply support_schema_v1.sql in Supabase after booking_schema_v4.sql.
-- Deploy the branch only after CI passes and the pull request is reviewed.
-- Payments remain disabled until the separate payment release checklist is completed.
+- Owner: full access, member administration and audit viewing.
+- Manager: workspace operations, service/profile configuration, audit view, invite staff/read-only users.
+- Staff: read workspace data, approve AI workflows, update tasks and manage bookings; no service/profile or member configuration.
+- Read-only: view workspace data only.
 
+The database migration preserves existing owner `user_id` records and applies membership-based RLS to the affected tables. Existing single-user workspace behaviour remains the default until members are invited.
 
-CI validation includes a PostgreSQL smoke test confirming that authenticated customers cannot read another customer's support tickets.
+## Remaining limitations — do not market as completed
+
+- The production Supabase migration must be applied before workspace member administration, audit logging and distributed rate limiting are active.
+- Turnstile is integrated but cannot challenge users until matching site/secret keys are entered in Render.
+- Deletion is a tracked manual request, not an automated full-erasure workflow. Backup and vendor copies require separate handling.
+- No automated retention scheduler for customer/business records.
+- No customer self-service booking cancellation/rescheduling or complete customer management portal.
+- No restore drill has been performed by this implementation work; configure and verify backups under the actual Supabase plan.
+- No independent penetration test, formal compliance certification, external uptime SLA or production-scale load test.
+- No external WAF configuration has been proven. Postgres-backed throttling protects application routes only after the production migration is applied.
+- No SMS/WhatsApp, calendar/roster integration or multi-location scheduling.
+- No complete payment ledger, refunds, disputes or settlement reconciliation. Payments stay last.
+
+## CI evidence
+
+GitHub Actions applies the SQL migrations to a clean PostgreSQL 16 database, runs Python/frontend tests, and executes booking plus workspace security smoke tests. Passing CI does not prove that the production Supabase project has been migrated or that third-party credentials work.
