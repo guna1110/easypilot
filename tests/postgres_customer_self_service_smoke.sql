@@ -20,10 +20,6 @@ declare
   v_count integer;
   v_hash text;
 begin
-  insert into public.ep_business_profiles(user_id,business_name,privacy_policy_url,privacy_notice_version)
-  values(v_owner,'Self Service Test','https://example.com/privacy','v1')
-  on conflict(user_id) do nothing;
-
   insert into public.ep_services(
     user_id,name,booking_type,duration_minutes,price,currency,capacity,
     public_booking_enabled,cancellation_cutoff_minutes,reschedule_cutoff_minutes
