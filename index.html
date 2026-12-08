@@ -250,12 +250,26 @@ async function loadSupportTickets(){
   }catch(e){$('supportTicketList').innerHTML='<div class="notice">'+safe(e.message)+'</div>'}
 }
 let staffTickets=[],selectedStaffTicket=null,staffAuthorized=false;
+function clearStaffSupportUI(){
+  staffTickets=[];selectedStaffTicket=null;
+  if($('staffTicketList'))$('staffTicketList').innerHTML='<div class="empty">Sign in with an authorized support-agent account.</div>';
+  if($('staffTicketDetail'))$('staffTicketDetail').style.display='none';
+  ['staffOpenCount','staffProgressCount','staffWaitingCount','staffResolvedCount'].forEach(id=>{if($(id))$(id).textContent='—'});
+}
 async function refreshStaffAccess(){
   const nav=$('staffSupportNav');if(!nav)return;
   nav.style.display='none';staffAuthorized=false;
-  if(!session||!cloudConfigured)return;
-  try{const d=await api('/api/admin/support/me');staffAuthorized=Boolean(d.staff);nav.style.display=staffAuthorized?'block':'none';if(staffAuthorized)$('staffIdentity').textContent='Agent · '+d.email}
-  catch(e){if($('staffIdentity'))$('staffIdentity').textContent='Staff access restricted'}
+  if(!session||!cloudConfigured){clearStaffSupportUI();return}
+  try{
+    const d=await api('/api/admin/support/me');
+    staffAuthorized=Boolean(d.staff);nav.style.display=staffAuthorized?'block':'none';
+    if(staffAuthorized)$('staffIdentity').textContent='Agent · '+d.email;
+    else clearStaffSupportUI();
+  }catch(e){
+    if($('staffIdentity'))$('staffIdentity').textContent='Staff access restricted';
+    clearStaffSupportUI();
+    if($('staffSupport').classList.contains('active'))show('support');
+  }
 }
 async function loadStaffTickets(){
   if(!session){$('staffTicketList').innerHTML='<div class="empty">Sign in with your authorized support-agent account.</div>';return}
