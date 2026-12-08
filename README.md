@@ -23,7 +23,7 @@ This is the next revenue-focused layer after Product v3.
 ## Supabase setup
 1. Create a Supabase project.
 2. Open SQL Editor.
-3. Run the SQL files in order: `supabase_schema.sql`, `booking_schema.sql`, `booking_schema_v2.sql`, then `booking_schema_v3.sql`.
+3. Run the SQL files in order: `supabase_schema.sql`, `booking_schema.sql`, `booking_schema_v2.sql`, then `booking_schema_v3.sql`, then `booking_schema_v4.sql`.
 4. In Authentication, enable Email/password. On hosted projects, email confirmation is enabled by default; during local testing you may disable confirmation if you want immediate sign-in.
 5. Copy the Project URL to `supabase_url.txt`.
 6. Copy the Publishable key to `supabase_publishable_key.txt`.
@@ -102,3 +102,7 @@ Important: the built-in rate limiter is per application process and is not a sub
 
 ### Commercial launch templates and controls
 See `docs/COMMERCIAL_LAUNCH_PLAYBOOK.md`, `docs/PRIVACY_NOTICE_TEMPLATE.md`, `docs/TERMS_TEMPLATE.md`, and `docs/SECURITY_RELEASE_CHECKLIST.md`. These are working templates, not legal advice or a certification. Replace every placeholder and obtain professional review before customer launch.
+
+
+## V4 payment reliability
+Run `booking_schema_v4.sql` after V3. Payment webhooks verify the provider signature, then perform event de-duplication and booking/payment state transition in one PostgreSQL transaction. Customer payment emails are written to a durable outbox and delivered by a background worker with retry/backoff. Monitor failed notifications and reconcile manually if the email service remains unavailable.
