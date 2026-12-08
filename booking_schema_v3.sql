@@ -9,6 +9,7 @@ create table if not exists public.ep_business_profiles (
   website_url text,
   privacy_policy_url text,
   terms_url text,
+  privacy_notice_version text not null default 'v1' check (char_length(privacy_notice_version) between 1 and 32),
   updated_at timestamptz not null default now()
 );
 
@@ -136,7 +137,8 @@ as $$
     'support_phone', coalesce(bp.support_phone,''),
     'website_url', coalesce(bp.website_url,''),
     'privacy_policy_url', coalesce(bp.privacy_policy_url,''),
-    'terms_url', coalesce(bp.terms_url,'')
+    'terms_url', coalesce(bp.terms_url,''),
+    'privacy_notice_version', coalesce(bp.privacy_notice_version,'v1')
   )
   from public.ep_services s
   left join public.ep_business_profiles bp on bp.user_id=s.user_id
