@@ -686,6 +686,70 @@ def user_support_tickets(token):
         token
     )
 
+def verify_support_staff(token):
+    if not token:
+        raise PermissionError('Sign in with an authorized support-agent account.')
+    if not SUPABASE_SERVER_KEY:
+        raise RuntimeError('Staff support is not configured. Add SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) in Render.')
+    allowed = {x.strip().lower() for x in os.environ.get('SUPPORT_ADMIN_EMAILS', '').split(',') if x.strip()}
+    if not allowed:
+        raise PermissionError('This account is not authorized for the support inbox.')
+    req = Request(SUPABASE_URL + '/auth/v1/user', headers={
+        'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + token
+    })
+    try:
+        with urlopen(req, timeout=15) as resp:
+            identity = json.loads(resp.read().decode() or '{}')
+    except HTTPError:
+        raise PermissionError('Your sign-in session is invalid or expired.')
+    email = str(identity.get('email', '')).strip().lower()
+    if not email or email not in allowed:
+        raise PermissionError('This account is not authorized for the support inbox.')
+    return email
+
+
+def list_staff_support_tickets(token, query=''):
+    verify_support_staff(token)
+    rows = supa_admin(
+        'ep_support_tickets?select=id,user_id,subject,category,priority,message,status,support_reply,replied_at,created_at,updated_at&order=created_at.desc&limit=200',
+        'GET'
+    )
+    q = str(query or '').strip().lower()[:120]
+    if q:
+        rows = [r for r in rows if q in str(r.get('subject','')).lower()
+                or q in str(r.get('message','')).lower()
+                or q in str(r.get('category','')).lower()
+                or q in str(r.get('user_id','')).lower()]
+    return rows
+
+
+def update_staff_support_ticket(body, token):
+    staff_email = verify_support_staff(token)
+    try:
+        ticket_id = int(body.get('ticket_id'))
+    except (TypeError, ValueError):
+        raise ValueError('A valid ticket ID is required.')
+    status = str(body.get('status', 'in_progress')).strip().lower()
+    if status not in {'open','in_progress','waiting_customer','resolved','closed'}:
+        raise ValueError('Choose a valid ticket status.')
+    reply = str(body.get('support_reply', '')).strip()
+    if len(reply) > 5000:
+        raise ValueError('Reply must be 5,000 characters or fewer.')
+    if not reply and status == 'in_progress':
+        raise ValueError('Write a reply or choose a different status.')
+    now = datetime.now(timezone.utc).isoformat()
+    update = {'status':status,'updated_at':now}
+    if reply:
+        update.update({'support_reply':reply,'replied_at':now})
+    rows = supa_admin(
+        'ep_support_tickets?id=eq.'+str(ticket_id)+'&select=id,subject,status,support_reply,replied_at,updated_at',
+        'PATCH', update, {'Prefer':'return=representation'}
+    )
+    if not rows:
+        raise ValueError('Ticket not found or could not be updated.')
+    return {'ticket':rows[0], 'staff_email':staff_email}
+
+
 def create_support_ticket(body, token):
     subject = str(body.get('subject', '')).strip()
     category = str(body.get('category', 'general')).strip().lower()
@@ -763,6 +827,7 @@ def booking_analytics(token):
 
 RATE_LIMITS = {
     '/api/support/tickets': (5, RATE_LIMIT_WINDOW_SECONDS),
+    '/api/admin/support/update': (20, RATE_LIMIT_WINDOW_SECONDS),
     '/api/public/service': (RATE_LIMIT_PUBLIC_LOOKUPS, RATE_LIMIT_WINDOW_SECONDS),
     '/api/public/bookings': (RATE_LIMIT_PUBLIC_BOOKINGS, RATE_LIMIT_WINDOW_SECONDS),
     '/api/analyze': (RATE_LIMIT_ANALYSIS, RATE_LIMIT_WINDOW_SECONDS),
@@ -858,6 +923,12 @@ class Handler(SimpleHTTPRequestHandler):
             if path=='/api/support/tickets':
                 require_cloud(token)
                 self.send_json(200,{'ok':True,'tickets':user_support_tickets(token)}); return
+            if path=='/api/admin/support/me':
+                email=verify_support_staff(token)
+                self.send_json(200,{'ok':True,'staff':True,'email':email}); return
+            if path=='/api/admin/support/tickets':
+                tickets=list_staff_support_tickets(token,parse_qs(urlsplit(self.path).query).get('q',[''])[0])
+                self.send_json(200,{'ok':True,'tickets':tickets}); return
             if path=='/api/business-profile':
                 require_cloud(token)
                 self.send_json(200,{'ok':True,'profile':user_business_profile(token)}); return
@@ -883,7 +954,7 @@ class Handler(SimpleHTTPRequestHandler):
         path=self.path.split('?',1)[0]
         if path in RATE_LIMITS and not self.rate_limit(path):
             return
-        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/stripe/webhook','/api/razorpay/webhook','/api/business-profile','/api/support/tickets'}
+        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/stripe/webhook','/api/razorpay/webhook','/api/business-profile','/api/support/tickets','/api/admin/support/update'}
         if path not in allowed: self.send_json(404,{'error':'Not found'}); return
         try:
             raw_body=self.read_json_body(path)
@@ -901,6 +972,9 @@ class Handler(SimpleHTTPRequestHandler):
                 require_cloud(token)
                 ticket=create_support_ticket(body,token)
                 self.send_json(201,{'ok':True,'ticket':ticket}); return
+            if path=='/api/admin/support/update':
+                result=update_staff_support_ticket(body,token)
+                self.send_json(200,{'ok':True,**result}); return
             if path=='/api/business-profile':
                 require_cloud(token)
                 profile=save_business_profile(body,token)
