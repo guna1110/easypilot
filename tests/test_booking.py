@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import json
@@ -5,7 +6,8 @@ import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
+from urllib.request import Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server
@@ -17,17 +19,25 @@ class BookingUnitTests(unittest.TestCase):
         end = start + timedelta(minutes=minutes)
         return start.isoformat(), end.isoformat()
 
+    def base_public_body(self, starts_at, ends_at):
+        return {
+            "token": "1b3f5b2e-4e4d-4b86-9e89-7c3f60f2a9a0",
+            "customer_name": "Demo Customer",
+            "customer_email": "demo@example.com",
+            "starts_at": starts_at,
+            "ends_at": ends_at,
+            "quantity": 1,
+            "privacy_notice_version": "v1",
+            "privacy_acknowledged": True,
+        }
+
     def test_service_creation_passes_public_setting_to_supabase(self):
         expected = {"id": 9, "name": "Consultation", "public_booking_enabled": True}
         with patch.object(server, "supa", return_value=[expected]) as mock_supa:
             actual = server.create_service({
-                "name": "Consultation",
-                "booking_type": "consultation",
-                "duration_minutes": 30,
-                "price": 500,
-                "currency": "INR",
-                "capacity": 1,
-                "public_booking_enabled": True,
+                "name": "Consultation", "booking_type": "consultation",
+                "duration_minutes": 30, "price": 500, "currency": "INR",
+                "capacity": 1, "public_booking_enabled": True,
             }, "user-jwt")
         self.assertEqual(actual, expected)
         self.assertTrue(mock_supa.call_args.args[3]["public_booking_enabled"])
@@ -48,7 +58,8 @@ class BookingUnitTests(unittest.TestCase):
         starts_at, ends_at = self.future_times(30)
         service = {
             "id": 9, "name": "Demo Consultation", "booking_type": "appointment",
-            "duration_minutes": 30, "price": 500, "currency": "INR", "capacity": 1,
+            "duration_minutes": 30, "price": 500, "currency": "INR",
+            "capacity": 1, "privacy_notice_version": "v1",
         }
         booking = {
             "id": 101, "starts_at": starts_at, "ends_at": ends_at,
@@ -56,15 +67,9 @@ class BookingUnitTests(unittest.TestCase):
         }
         with patch.object(server, "supa_public", side_effect=[service, booking]) as public_call, \
              patch.object(server, "send_booking_email", return_value=False), \
-             patch.object(server, "STRIPE_CONFIGURED", False):
-            result = server.create_public_booking({
-                "token": "1b3f5b2e-4e4d-4b86-9e89-7c3f60f2a9a0",
-                "customer_name": "Demo Customer",
-                "customer_email": "demo@example.com",
-                "starts_at": starts_at,
-                "ends_at": ends_at,
-                "quantity": 1,
-            })
+             patch.object(server, "STRIPE_CONFIGURED", False), \
+             patch.object(server, "RAZORPAY_CONFIGURED", False):
+            result = server.create_public_booking(self.base_public_body(starts_at, ends_at))
         self.assertEqual(result["booking_reference"], 101)
         self.assertEqual(result["status"], "pending")
         self.assertTrue(result["payment_required"])
@@ -72,43 +77,156 @@ class BookingUnitTests(unittest.TestCase):
         self.assertNotIn("public_confirmation_token", result)
         self.assertEqual(public_call.call_count, 2)
 
+    def test_public_booking_requires_privacy_acknowledgement(self):
+        starts_at, ends_at = self.future_times(30)
+        service = {"name": "Consultation", "duration_minutes": 30, "price": 0, "currency": "INR"}
+        body = self.base_public_body(starts_at, ends_at)
+        body["privacy_acknowledged"] = False
+        with patch.object(server, "supa_public", return_value=service) as public_call:
+            with self.assertRaisesRegex(ValueError, "acknowledge"):
+                server.create_public_booking(body)
+        public_call.assert_called_once()
+
     def test_public_booking_rejects_invalid_email(self):
         starts_at, ends_at = self.future_times(30)
         service = {"name": "Consultation", "duration_minutes": 30, "price": 0, "currency": "INR"}
+        body = self.base_public_body(starts_at, ends_at)
+        body["customer_email"] = "not-an-email"
         with patch.object(server, "supa_public", return_value=service) as public_call:
-            with self.assertRaises(ValueError):
-                server.create_public_booking({
-                    "token": "1b3f5b2e-4e4d-4b86-9e89-7c3f60f2a9a0",
-                    "customer_name": "Demo",
-                    "customer_email": "not-an-email",
-                    "starts_at": starts_at,
-                    "ends_at": ends_at,
-                    "quantity": 1,
-                })
+            with self.assertRaisesRegex(ValueError, "valid email"):
+                server.create_public_booking(body)
         public_call.assert_called_once()
 
     def test_public_booking_rejects_wrong_duration(self):
         starts_at, ends_at = self.future_times(15)
         service = {"name": "Consultation", "duration_minutes": 30, "price": 0, "currency": "INR"}
         with patch.object(server, "supa_public", return_value=service) as public_call:
-            with self.assertRaises(ValueError):
-                server.create_public_booking({
-                    "token": "1b3f5b2e-4e4d-4b86-9e89-7c3f60f2a9a0",
-                    "customer_name": "Demo",
-                    "customer_email": "demo@example.com",
-                    "starts_at": starts_at,
-                    "ends_at": ends_at,
-                    "quantity": 1,
-                })
+            with self.assertRaisesRegex(ValueError, "duration"):
+                server.create_public_booking(self.base_public_body(starts_at, ends_at))
         public_call.assert_called_once()
 
+    def test_public_booking_rejects_stale_privacy_version(self):
+        starts_at, ends_at = self.future_times(30)
+        service = {"name": "Consultation", "duration_minutes": 30, "price": 0, "currency": "INR", "privacy_notice_version": "v2"}
+        with patch.object(server, "supa_public", return_value=service):
+            with self.assertRaisesRegex(ValueError, "privacy notice has changed"):
+                server.create_public_booking(self.base_public_body(starts_at, ends_at))
+
     def test_public_token_validation(self):
-        self.assertEqual(
-            server.valid_public_token("1b3f5b2e-4e4d-4b86-9e89-7c3f60f2a9a0"),
-            "1b3f5b2e-4e4d-4b86-9e89-7c3f60f2a9a0",
-        )
+        token = "1b3f5b2e-4e4d-4b86-9e89-7c3f60f2a9a0"
+        self.assertEqual(server.valid_public_token(token), token)
         with self.assertRaises(ValueError):
             server.valid_public_token("not-a-token")
+
+    def test_business_profile_saves_only_valid_https_policy_urls(self):
+        expected = {"business_name": "Demo Clinic", "privacy_notice_version": "v1"}
+        body = {
+            "business_name": "Demo Clinic", "support_email": "support@example.com",
+            "website_url": "https://example.com",
+            "privacy_policy_url": "https://example.com/privacy",
+            "terms_url": "https://example.com/terms", "privacy_notice_version": "v1",
+        }
+        with patch.object(server, "supa", return_value=[expected]) as mock_supa:
+            result = server.save_business_profile(body, "user-jwt")
+        self.assertEqual(result, expected)
+        self.assertEqual(mock_supa.call_args.args[2], "POST")
+        with patch.object(server, "supa") as mock_supa:
+            body["privacy_policy_url"] = "http://example.com/privacy"
+            with self.assertRaisesRegex(ValueError, "HTTPS"):
+                server.save_business_profile(body, "user-jwt")
+        mock_supa.assert_not_called()
+
+    def test_business_profile_rejects_bad_privacy_version(self):
+        with patch.object(server, "supa") as mock_supa:
+            with self.assertRaisesRegex(ValueError, "Privacy notice version"):
+                server.save_business_profile({
+                    "business_name": "Demo Clinic",
+                    "privacy_notice_version": "invalid version with spaces",
+                }, "user-jwt")
+        mock_supa.assert_not_called()
+
+    def test_allow_request_rate_limits_by_client_and_route(self):
+        with patch.dict(server.RATE_LIMITS, {"/test/route": (2, 60)}):
+            with server._RATE_LOCK:
+                server._RATE_HITS.clear()
+            self.assertTrue(server.allow_request("192.0.2.1", "/test/route")[0])
+            self.assertTrue(server.allow_request("192.0.2.1", "/test/route")[0])
+            allowed, retry = server.allow_request("192.0.2.1", "/test/route")
+            self.assertFalse(allowed)
+            self.assertGreater(retry, 0)
+            self.assertTrue(server.allow_request("192.0.2.2", "/test/route")[0])
+
+    def test_razorpay_signature_accepts_valid_and_rejects_tampered_payload(self):
+        payload = b'{"event":"payment_link.paid"}'
+        secret = "razorpay_webhook_test_secret"
+        signature = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
+        with patch.object(server, "RAZORPAY_WEBHOOK_SECRET", secret):
+            event = server.verify_razorpay_signature(payload, signature)
+            self.assertEqual(event["event"], "payment_link.paid")
+            with self.assertRaises(ValueError):
+                server.verify_razorpay_signature(payload + b" ", signature)
+
+    def test_razorpay_payment_link_uses_basic_auth_and_paise(self):
+        class FakeResponse:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self): return b'{"id":"plink_test123","short_url":"https://rzp.io/test"}'
+        booking = {"id": 7, "price_total": 500, "customer_name": "Test", "customer_email": "test@example.com"}
+        service = {"name": "Consultation", "currency": "INR"}
+        with patch.object(server, "RAZORPAY_CONFIGURED", True), \
+             patch.object(server, "RAZORPAY_KEY_ID", "rzp_test_key"), \
+             patch.object(server, "RAZORPAY_KEY_SECRET", "rzp_test_secret"), \
+             patch.object(server, "PUBLIC_APP_URL", "https://demo.example.com"), \
+             patch.object(server, "urlopen", return_value=FakeResponse()) as mock_urlopen:
+            result = server.create_razorpay_payment_link(
+                booking, service, "1b3f5b2e-4e4d-4b86-9e89-7c3f60f2a9a0"
+            )
+        self.assertEqual(result["id"], "plink_test123")
+        request = mock_urlopen.call_args.args[0]
+        self.assertIsInstance(request, Request)
+        expected_auth = "Basic " + base64.b64encode(b"rzp_test_key:rzp_test_secret").decode()
+        self.assertEqual(request.get_header("Authorization"), expected_auth)
+        payload = json.loads(request.data.decode())
+        self.assertEqual(payload["amount"], 50000)
+        self.assertEqual(payload["currency"], "INR")
+        self.assertFalse(payload["accept_partial"])
+
+    def test_razorpay_webhook_marks_paid_and_deduplicates(self):
+        payload = json.dumps({
+            "event": "payment_link.paid",
+            "payload": {"payment_link": {"entity": {
+                "id": "plink_demo",
+                "status": "paid",
+                "amount": 50000,
+                "amount_paid": 50000,
+                "notes": {"booking_id": "12"},
+            }}},
+        }).encode()
+        secret = "razorpay_webhook_test_secret"
+        signature = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
+        booking = {"id": 12, "service_id": 4, "status": "confirmed", "customer_email": "demo@example.com", "starts_at": "2026-12-18T10:00:00+00:00", "payment_status": "paid"}
+        with patch.object(server, "RAZORPAY_CONFIGURED", True), \
+             patch.object(server, "RAZORPAY_WEBHOOK_SECRET", secret), \
+             patch.object(server, "claim_webhook_event", return_value=True), \
+             patch.object(server, "finish_webhook_event") as finish, \
+             patch.object(server, "supa_admin", side_effect=[[booking], [{"name": "Consultation"}]]) as admin, \
+             patch.object(server, "send_booking_email", return_value=True):
+            result = server.process_razorpay_webhook(payload, signature, "evt_demo_1")
+        self.assertEqual(result["payment_status"], "paid")
+        finish.assert_called_once_with("razorpay", "evt_demo_1", "processed")
+        self.assertIn("status=eq.pending", admin.call_args_list[0].args[0])
+
+    def test_duplicate_razorpay_webhook_is_ignored(self):
+        payload = json.dumps({"event": "payment_link.paid", "payload": {}}).encode()
+        secret = "razorpay_webhook_test_secret"
+        signature = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
+        with patch.object(server, "RAZORPAY_CONFIGURED", True), \
+             patch.object(server, "RAZORPAY_WEBHOOK_SECRET", secret), \
+             patch.object(server, "claim_webhook_event", return_value=False), \
+             patch.object(server, "supa_admin") as admin:
+            result = server.process_razorpay_webhook(payload, signature, "evt_duplicate")
+        self.assertTrue(result["duplicate"])
+        admin.assert_not_called()
 
     def test_stripe_signature_accepts_valid_and_rejects_tampered_payload(self):
         payload = json.dumps({"type": "checkout.session.completed"}).encode()
