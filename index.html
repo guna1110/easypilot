@@ -12,7 +12,7 @@
 <section id="history" class="view"><div class="top"><div><h1>History</h1><div class="sub">Approved workflow runs for this workspace.</div></div></div><div class="card"><table><thead><tr><th>Time</th><th>File</th><th>Customer</th><th>Category</th><th>Confidence</th><th>Status</th></tr></thead><tbody id="historyBody"></tbody></table></div></section>
 <section id="publicBookingPage" class="view">
 <div class="public-shell">
-<div class="public-head"><div class="brand" style="margin:0;color:white">Easy<span>Pilot</span></div><h1 id="publicServiceName">Booking</h1><p id="publicServiceDescription">Book a time with this business.</p></div>
+<div class="public-head"><div class="brand" style="margin:0;color:white">Easy<span>Pilot</span></div><div id="publicBusinessName" class="small" style="color:#e1e2f0;margin-top:8px">Business</div><h1 id="publicServiceName">Booking</h1><p id="publicServiceDescription">Book a time with this business.</p><div id="publicLegalLinks" class="small"></div></div>
 <div id="publicMessage" class="notice" style="display:none"></div>
 <div id="publicBookingForm">
 <div class="grid g2">
@@ -24,8 +24,8 @@
 <div><div class="label">Duration</div><input id="publicDuration" disabled></div>
 </div>
 <div class="section"><div class="label">Notes (optional)</div><textarea id="publicNotes" maxlength="2000" placeholder="Any requests for the business"></textarea></div>
-<div class="row section"><div><div class="small">Estimated total</div><strong id="publicTotal">—</strong></div><button class="btn" id="publicSubmit" onclick="submitPublicBooking()">Request booking</button></div>
-<div class="small section">Your request is pending until the business confirms it. Payments, when enabled, are handled securely by Stripe Checkout. Do not submit sensitive personal or medical information here.</div>
+<div class="section check"><label><input id="publicPrivacyAck" type="checkbox" style="width:auto;margin-right:7px" required> I have read the service provider privacy notice and agree to share these details for this booking.</label></div><div class="row section"><div><div class="small">Estimated total</div><strong id="publicTotal">—</strong></div><button class="btn" id="publicSubmit" onclick="submitPublicBooking()">Request booking</button></div>
+<div class="small section">Your request is pending until the business confirms it. When online payments are enabled, you will be redirected to the business payment provider. Do not submit sensitive personal or medical information here.</div>
 </div>
 <div id="publicConfirmation" class="public-status" style="display:none"></div>
 </div></section>
@@ -39,6 +39,14 @@
 <div class="card stat"><div class="num" id="bookingMetricRevenue">—</div><div class="lbl">Paid revenue</div></div>
 </div>
 <div class="notice section" id="bookingIntegrationStatus">Email and online payments are optional integrations. Configure them on the hosting service to activate them.</div>
+<div class="card section" id="businessProfileCard">
+<div class="row"><div><h3 style="margin:0">Business profile</h3><div class="small">These details appear on customer-facing booking pages.</div></div><span class="pill neutral">Setup</span></div>
+<div class="two section"><div><div class="label">Business / clinic / venue name</div><input id="businessName" maxlength="160" placeholder="Your business name"></div><div><div class="label">Support email</div><input id="businessEmail" maxlength="254" type="email" placeholder="support@example.com"></div></div>
+<div class="two section"><div><div class="label">Support phone</div><input id="businessPhone" maxlength="40" placeholder="+91..."></div><div><div class="label">Website URL</div><input id="businessWebsite" type="url" placeholder="https://example.com"></div></div>
+<div class="two section"><div><div class="label">Privacy notice URL (HTTPS)</div><input id="businessPrivacyUrl" type="url" placeholder="https://example.com/privacy"></div><div><div class="label">Terms / cancellation URL (HTTPS)</div><input id="businessTermsUrl" type="url" placeholder="https://example.com/terms"></div></div>
+<div class="section"><button class="btn" onclick="saveBusinessProfile()">Save business profile</button><span class="status" id="businessProfileStatus"></span></div>
+<div class="notice section">Use your real legal business identity and reviewed privacy/cancellation documents before sharing public booking links. Templates in GitHub docs are drafting aids, not legal advice.</div>
+</div>
 <div class="grid g2 section">
 <div class="card"><h3 style="margin-top:0">1. Add a bookable service or resource</h3>
 <div class="label">Name</div><input id="serviceName" maxlength="120" placeholder="e.g. Consultation, Room 101, Table A, Rental Car 2">
@@ -135,8 +143,8 @@ async function loadBookings(){
   }
   $('bookingAuthNotice').textContent='Connected workspace. Services and bookings below are protected by Supabase row-level security.';
   try{
-    const results=await Promise.all([api('/api/services'),api('/api/bookings'),api('/api/booking/analytics')]);
-    bookingServices=results[0].services||[];bookingItems=results[1].bookings||[];renderBookingAnalytics(results[2].analytics||{});
+    const results=await Promise.all([api('/api/services'),api('/api/bookings'),api('/api/booking/analytics'),api('/api/business-profile')]);
+    bookingServices=results[0].services||[];bookingItems=results[1].bookings||[];renderBookingAnalytics(results[2].analytics||{});renderBusinessProfile(results[3].profile||{});
     $('bookingService').innerHTML=bookingServices.length?bookingServices.filter(s=>s.is_active).map(s=>'<option value="'+safe(s.id)+'">'+safe(s.name)+' · '+safe(s.booking_type)+'</option>').join(''):'<option value="">Add a service or resource first</option>';
     $('serviceCount').textContent=bookingServices.length;$('bookingCount').textContent=bookingItems.length;
     $('serviceList').innerHTML=bookingServices.length?bookingServices.map(s=>'<div class="task"><div class="row"><b>'+safe(s.name)+'</b><span class="pill '+(s.is_active?'ok':'neutral')+'">'+(s.is_active?'Active':'Inactive')+'</span></div><div class="small">'+safe(s.booking_type)+' · Capacity '+safe(s.capacity)+' · '+safe(s.duration_minutes)+' min · '+money(s.price,s.currency)+'</div><div class="small">'+safe(s.description||'')+'</div><div class="booking-actions"><button class="btn secondary" onclick="toggleServicePublic('+Number(s.id)+','+(!s.public_booking_enabled)+')">'+(s.public_booking_enabled?'Disable public page':'Enable public page')+'</button>'+(s.public_booking_enabled?'<button class="btn secondary" onclick="copyBookingLink(\''+safe(s.public_token)+'\')">Copy customer link</button><a class="btn secondary" style="text-decoration:none" href="'+safe(location.origin+'/?book=')+safe(s.public_token)+'" target="_blank" rel="noopener">Preview page</a>':'')+'</div></div>').join(''):'<div class="empty">No services yet. Add one above.</div>';
@@ -149,12 +157,13 @@ async function loadBookings(){
 }
 function renderBookings(){
   $('bookingList').innerHTML=bookingItems.length?bookingItems.map(x=>{
-    const svc=x.ep_services||{};const state=String(x.status||'confirmed');
+    const svc=x.ep_services||{},state=String(x.status||'confirmed'),payState=String(x.payment_status||'not_required');
     const tone=state==='confirmed'||state==='completed'?'ok':state==='pending'?'warn':'neutral';
     let actions='';
     if(state==='pending')actions+='<button class="btn secondary" onclick="updateBookingStatus('+Number(x.id)+',\'confirmed\')">Confirm</button> ';
     if(state==='pending'||state==='confirmed')actions+='<button class="btn secondary" onclick="updateBookingStatus('+Number(x.id)+',\'completed\')">Complete</button> <button class="btn danger" onclick="updateBookingStatus('+Number(x.id)+',\'cancelled\')">Cancel</button>';
-    return '<div class="booking-item"><div class="row"><b>'+safe(svc.name||'Booking')+'</b><span class="pill '+tone+'">'+safe(state)+'</span></div><div>'+safe(x.customer_name)+'</div><div class="booking-meta"><span>'+new Date(x.starts_at).toLocaleString()+' – '+new Date(x.ends_at).toLocaleString()+'</span><span>Qty: '+safe(x.quantity)+'</span><span>'+money(x.price_total,svc.currency||'INR')+'</span></div><div class="small">'+safe(x.customer_email||'')+' '+safe(x.customer_phone||'')+'</div>'+(x.notes?'<div class="small">Notes: '+safe(x.notes)+'</div>':'')+(actions?'<div class="booking-actions">'+actions+'</div>':'')+'</div>'
+    const review=x.payment_review_required?'<div class="notice section">Payment received after cancellation. Contact the customer and reconcile the booking or refund.</div>':'';
+    return '<div class="booking-item"><div class="row"><b>'+safe(svc.name||'Booking')+'</b><span class="pill '+tone+'">'+safe(state)+'</span></div><div>'+safe(x.customer_name)+'</div><div class="booking-meta"><span>'+new Date(x.starts_at).toLocaleString()+' – '+new Date(x.ends_at).toLocaleString()+'</span><span>Qty: '+safe(x.quantity)+'</span><span>'+money(x.price_total,svc.currency||'INR')+'</span></div><div class="small">'+safe(x.customer_email||'')+' '+safe(x.customer_phone||'')+'</div><div class="small">Payment: '+safe(payState)+'</div>'+review+(x.notes?'<div class="small">Notes: '+safe(x.notes)+'</div>':'')+(actions?'<div class="booking-actions">'+actions+'</div>':'')+'</div>'
   }).join(''):'<div class="empty">No bookings yet. Create your first booking above.</div>'
 }
 async function saveService(){
@@ -189,6 +198,23 @@ function renderBookingIntegrations(c){
   labels.push('Email: '+(c.email_configured?'configured':'not configured'));
   labels.push('Online payments: '+(c.stripe_configured?'configured':'not configured'));
   $('bookingIntegrationStatus').textContent=labels.join(' · ')+'. Email and payment settings are stored on the server, never in the browser.';
+}
+function renderBusinessProfile(p){
+  $('businessName').value=p.business_name||'';
+  $('businessEmail').value=p.support_email||'';
+  $('businessPhone').value=p.support_phone||'';
+  $('businessWebsite').value=p.website_url||'';
+  $('businessPrivacyUrl').value=p.privacy_policy_url||'';
+  $('businessTermsUrl').value=p.terms_url||'';
+  $('businessProfileStatus').textContent=p.business_name?'Profile saved.':'Complete your business profile before sharing booking links.';
+}
+async function saveBusinessProfile(){
+  if(!bookingAuthRequired())return;
+  const payload={business_name:$('businessName').value.trim(),support_email:$('businessEmail').value.trim(),support_phone:$('businessPhone').value.trim(),website_url:$('businessWebsite').value.trim(),privacy_policy_url:$('businessPrivacyUrl').value.trim(),terms_url:$('businessTermsUrl').value.trim()};
+  try{
+    const d=await api('/api/business-profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    renderBusinessProfile(d.profile||{});toast('Business profile saved.');await loadBookings()
+  }catch(e){$('businessProfileStatus').textContent=e.message;toast(e.message)}
 }
 function renderBookingAnalytics(a){
   $('bookingMetricTotal').textContent=a.total??0;
@@ -234,6 +260,13 @@ async function showPublicBooking(token){
     const d=await fetch('/api/public/service?token='+encodeURIComponent(token)).then(async r=>{const x=await r.json();if(!r.ok)throw new Error(x.error||'Booking page unavailable');return x});
     publicService=d.service;
     $('publicServiceName').textContent=publicService.name;
+    $('publicBusinessName').textContent=publicService.business_name||'Service provider';
+    const legalLinks=[];
+    if(publicService.privacy_policy_url)legalLinks.push('<a style="color:#fff" href="'+safe(publicService.privacy_policy_url)+'" target="_blank" rel="noopener">Privacy notice</a>');
+    if(publicService.terms_url)legalLinks.push('<a style="color:#fff" href="'+safe(publicService.terms_url)+'" target="_blank" rel="noopener">Terms and cancellation</a>');
+    if(publicService.website_url)legalLinks.push('<a style="color:#fff" href="'+safe(publicService.website_url)+'" target="_blank" rel="noopener">Website</a>');
+    $('publicLegalLinks').innerHTML=legalLinks.join(' · ');
+    $('publicPrivacyAck').checked=false;
     $('publicServiceDescription').textContent=(publicService.description||publicService.booking_type+' booking')+' · '+publicService.duration_minutes+' minutes';
     $('publicDuration').value=publicService.duration_minutes+' minutes';
     $('publicQuantity').max=publicService.capacity;
@@ -250,7 +283,8 @@ async function submitPublicBooking(){
   const start=new Date($('publicStart').value);
   if(!$('publicStart').value||Number.isNaN(start.getTime())){toast('Choose a valid date and time.');return}
   const end=new Date(start.getTime()+Number(publicService.duration_minutes)*60000);
-  const payload={token:publicToken,customer_name:$('publicCustomerName').value.trim(),customer_email:$('publicCustomerEmail').value.trim(),customer_phone:$('publicCustomerPhone').value.trim(),starts_at:start.toISOString(),ends_at:end.toISOString(),quantity:Number($('publicQuantity').value||1),notes:$('publicNotes').value.trim()};
+  if(!$('publicPrivacyAck').checked){toast('Please acknowledge the privacy notice.');return}
+  const payload={token:publicToken,customer_name:$('publicCustomerName').value.trim(),customer_email:$('publicCustomerEmail').value.trim(),customer_phone:$('publicCustomerPhone').value.trim(),starts_at:start.toISOString(),ends_at:end.toISOString(),quantity:Number($('publicQuantity').value||1),notes:$('publicNotes').value.trim(),privacy_notice_version:'2026-12-08-v1',privacy_acknowledged:true};
   const button=$('publicSubmit');button.disabled=true;button.textContent='Submitting…';
   try{
     const response=await fetch('/api/public/bookings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
