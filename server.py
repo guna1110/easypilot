@@ -5,6 +5,7 @@ import hmac
 import math
 import os
 import re
+import secrets
 import smtplib
 import sqlite3
 import threading
@@ -233,7 +234,7 @@ def require_cloud(token):
         raise RuntimeError('Supabase is not configured.')
 
 def user_services(token):
-    return supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,public_booking_enabled,public_token,created_at&order=name.asc', token)
+    return supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,cancellation_cutoff_minutes,reschedule_cutoff_minutes,is_active,public_booking_enabled,public_token,created_at&order=name.asc', token)
 
 def user_bookings(token):
     return supa('ep_bookings?select=id,service_id,customer_name,customer_email,customer_phone,starts_at,ends_at,quantity,price_total,status,payment_status,payment_provider,payment_review_required,notes,created_at,ep_services(name,booking_type,currency)&order=starts_at.desc&limit=500', token)
@@ -255,6 +256,8 @@ def create_service(body, token):
     try:
         duration = int(body.get('duration_minutes', 60))
         capacity = int(body.get('capacity', 1))
+        cancellation_cutoff = int(body.get('cancellation_cutoff_minutes', 1440))
+        reschedule_cutoff = int(body.get('reschedule_cutoff_minutes', 1440))
         price = float(body.get('price', 0))
     except (TypeError, ValueError):
         raise ValueError('Duration, capacity and price must be valid numbers.')
@@ -268,6 +271,8 @@ def create_service(body, token):
         raise ValueError('Duration must be between 1 and 43,200 minutes.')
     if capacity < 1 or capacity > 100000:
         raise ValueError('Capacity must be between 1 and 100,000.')
+    if cancellation_cutoff < 0 or cancellation_cutoff > 43200 or reschedule_cutoff < 0 or reschedule_cutoff > 43200:
+        raise ValueError('Cancellation and rescheduling cut-offs must be between 0 and 43,200 minutes.')
     if not math.isfinite(price) or price < 0 or price > 999999999:
         raise ValueError('Price must be a valid non-negative amount.')
     if not re.fullmatch(r'[A-Z]{3}', currency):
@@ -279,7 +284,8 @@ def create_service(body, token):
             raise ValueError('Save your business name and an HTTPS privacy notice URL before enabling public bookings.')
     service_payload={'name':name,'booking_type':booking_type,'description':description,
                      'duration_minutes':duration,'price':price,'currency':currency,
-                     'capacity':capacity,'public_booking_enabled':public_enabled}
+                     'capacity':capacity,'cancellation_cutoff_minutes':cancellation_cutoff,
+                     'reschedule_cutoff_minutes':reschedule_cutoff,'public_booking_enabled':public_enabled}
     owner_id=workspace_owner_for_write(token)
     if owner_id:
         service_payload['user_id']=owner_id
@@ -593,9 +599,9 @@ def request_data_deletion(body, token):
 
 
 def verify_turnstile(token, remote_ip=''):
-    if not TURNSTILE_SECRET_KEY:
+    if not TURNSTILE_SECRET_KEY or not TURNSTILE_SITE_KEY:
         if TURNSTILE_REQUIRED:
-            raise RuntimeError('Turnstile protection is required but TURNSTILE_SECRET_KEY is not configured.')
+            raise RuntimeError('Turnstile is required but TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY must both be configured.')
         return True
     if not token or len(str(token))>4096:
         raise ValueError('Complete the anti-bot check before submitting this booking.')
@@ -1100,6 +1106,8 @@ RATE_LIMITS = {
     '/api/admin/support/update': (20, RATE_LIMIT_WINDOW_SECONDS),
     '/api/public/service': (RATE_LIMIT_PUBLIC_LOOKUPS, RATE_LIMIT_WINDOW_SECONDS),
     '/api/public/bookings': (RATE_LIMIT_PUBLIC_BOOKINGS, RATE_LIMIT_WINDOW_SECONDS),
+    '/api/customer/booking': (20, RATE_LIMIT_WINDOW_SECONDS),
+    '/api/customer/booking/manage': (5, RATE_LIMIT_WINDOW_SECONDS),
     '/api/analyze': (RATE_LIMIT_ANALYSIS, RATE_LIMIT_WINDOW_SECONDS),
     '/api/analyze-file': (max(2, RATE_LIMIT_ANALYSIS // 2), RATE_LIMIT_WINDOW_SECONDS)
 }
