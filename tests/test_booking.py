@@ -29,6 +29,7 @@ class BookingUnitTests(unittest.TestCase):
             "quantity": 1,
             "privacy_notice_version": "v1",
             "privacy_acknowledged": True,
+            "idempotency_key": "d15c8b79-0f7c-4d18-a8a9-e7c5fd9b7d01",
         }
 
     def test_service_creation_passes_public_setting_to_supabase(self):
@@ -88,14 +89,62 @@ class BookingUnitTests(unittest.TestCase):
         with patch.object(server, "supa_public", side_effect=[service, booking]) as public_call, \
              patch.object(server, "send_booking_email", return_value=False), \
              patch.object(server, "STRIPE_CONFIGURED", False), \
-             patch.object(server, "RAZORPAY_CONFIGURED", False):
+             patch.object(server, "RAZORPAY_CONFIGURED", False), \
+             patch.object(server, "PAYMENT_PROVIDER", "manual"), \
+             patch.object(server, "PUBLIC_APP_URL", "https://easypilot.example.com"):
             result = server.create_public_booking(self.base_public_body(starts_at, ends_at))
         self.assertEqual(result["booking_reference"], 101)
         self.assertEqual(result["status"], "pending")
         self.assertTrue(result["payment_required"])
         self.assertFalse(result["payment_configured"])
         self.assertNotIn("public_confirmation_token", result)
+        self.assertTrue(result["management_url"].startswith("https://easypilot.example.com/?manage="))
         self.assertEqual(public_call.call_count, 2)
+        rpc_body=public_call.call_args_list[1].args[1]
+        self.assertRegex(rpc_body["p_idempotency_key_hash"],r"^[0-9a-f]{64}$")
+        self.assertRegex(rpc_body["p_request_fingerprint"],r"^[0-9a-f]{64}$")
+        self.assertRegex(rpc_body["p_management_token_hash"],r"^[0-9a-f]{64}$")
+
+    def test_turnstile_requires_both_keys_when_enforced(self):
+        with patch.object(server, "TURNSTILE_SITE_KEY", ""), \
+             patch.object(server, "TURNSTILE_SECRET_KEY", "secret"), \
+             patch.object(server, "TURNSTILE_REQUIRED", True):
+            with self.assertRaisesRegex(RuntimeError, "SITE_KEY"):
+                server.verify_turnstile("captcha-response")
+
+    def test_turnstile_accepts_valid_response_and_passes_remote_ip(self):
+        response=MagicMock()
+        response.__enter__.return_value.read.return_value=b'{"success":true}'
+        with patch.object(server, "TURNSTILE_SITE_KEY", "site-key"), \
+             patch.object(server, "TURNSTILE_SECRET_KEY", "secret-key"), \
+             patch.object(server, "TURNSTILE_REQUIRED", True), \
+             patch.object(server, "urlopen", return_value=response) as open_url:
+            self.assertTrue(server.verify_turnstile("captcha-response", "203.0.113.5"))
+        request=open_url.call_args.args[0]
+        payload=request.data.decode()
+        self.assertIn("secret=secret-key",payload)
+        self.assertIn("response=captcha-response",payload)
+        self.assertIn("remoteip=203.0.113.5",payload)
+
+    def test_turnstile_rejects_invalid_response(self):
+        response=MagicMock()
+        response.__enter__.return_value.read.return_value=b'{"success":false}'
+        with patch.object(server, "TURNSTILE_SITE_KEY", "site-key"), \
+             patch.object(server, "TURNSTILE_SECRET_KEY", "secret-key"), \
+             patch.object(server, "TURNSTILE_REQUIRED", True), \
+             patch.object(server, "urlopen", return_value=response):
+            with self.assertRaisesRegex(PermissionError, "verification failed"):
+                server.verify_turnstile("invalid")
+
+    def test_customer_booking_token_is_hashed_before_lookup(self):
+        token="a"*43
+        expected=hashlib.sha256(token.encode()).hexdigest()
+        booking={"booking_reference":88,"status":"confirmed"}
+        with patch.object(server, "supa_admin", return_value=booking) as admin_call:
+            result=server.get_customer_booking(token)
+        self.assertEqual(result,booking)
+        self.assertEqual(admin_call.call_args.args[0],"rpc/ep_get_customer_booking")
+        self.assertEqual(admin_call.call_args.args[2]["p_management_token_hash"],expected)
 
     def test_public_booking_requires_privacy_acknowledgement(self):
         starts_at, ends_at = self.future_times(30)
