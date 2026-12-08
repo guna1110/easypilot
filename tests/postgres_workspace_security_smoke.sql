@@ -1,7 +1,7 @@
 -- Smoke tests for workspace RBAC, audit immutability and shared rate limiting.
 begin;
 
-do $$$
+do $$
 declare
   v_owner uuid := '10000000-0000-4000-8000-000000000001';
   v_staff uuid := '10000000-0000-4000-8000-000000000002';
@@ -43,7 +43,7 @@ $$;
 -- Read-only member: can read only assigned workspace data and cannot mutate.
 set local role authenticated;
 select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000003',true);
-do $$$
+do $$
 declare v_count integer;
 begin
   if public.ep_current_workspace_role()<>'read_only' then
@@ -85,7 +85,7 @@ $$;
 
 -- Staff member: can create bookings and workflow records, but cannot change services.
 select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000002',true);
-do $$$
+do $$
 declare v_service bigint; v_run bigint; v_result jsonb; v_changed integer;
 begin
   if public.ep_current_workspace_role()<>'staff' then
@@ -125,7 +125,7 @@ $$;
 -- The workspace's audit is accessible to managers/owners only; sensitive values are not copied.
 reset role;
 select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',true);
-do $$$
+do $$
 declare v_count integer; v_changed text[];
 begin
   select count(*) into v_count from public.ep_audit_log
@@ -152,7 +152,7 @@ reset role;
 set local role service_role;
 select public.ep_consume_rate_limit('smoke-test','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',2,60);
 select public.ep_consume_rate_limit('smoke-test','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',2,60);
-do $$$
+do $$
 declare v_result jsonb;
 begin
   v_result:=public.ep_consume_rate_limit('smoke-test','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',2,60);
