@@ -146,6 +146,59 @@ class BookingUnitTests(unittest.TestCase):
         self.assertEqual(admin_call.call_args.args[0],"rpc/ep_get_customer_booking")
         self.assertEqual(admin_call.call_args.args[2]["p_management_token_hash"],expected)
 
+    def test_public_booking_uses_legacy_rpc_until_v5_migration_is_applied(self):
+        starts_at, ends_at = self.future_times(30)
+        service = {
+            "id": 9, "name": "Demo Consultation", "booking_type": "appointment",
+            "duration_minutes": 30, "price": 0, "currency": "INR",
+            "capacity": 1, "privacy_notice_version": "v1",
+        }
+        booking = {
+            "id": 102, "starts_at": starts_at, "ends_at": ends_at,
+            "price_total": 0, "status": "pending", "payment_status": "not_required",
+        }
+        missing_v5 = RuntimeError("Supabase public booking error 404: PGRST202 Could not find the function public.ep_create_public_booking in the schema cache")
+        with patch.object(server, "supa_public", side_effect=[service, missing_v5, booking]) as public_call, \
+             patch.object(server, "send_booking_email", return_value=False), \
+             patch.object(server, "PAYMENT_PROVIDER", "manual"), \
+             patch.object(server, "STRIPE_CONFIGURED", False), \
+             patch.object(server, "RAZORPAY_CONFIGURED", False), \
+             patch.object(server, "PUBLIC_APP_URL", "https://easypilot.example.com"):
+            result = server.create_public_booking(self.base_public_body(starts_at, ends_at))
+        self.assertEqual(result["booking_reference"], 102)
+        self.assertFalse(result["customer_self_service_enabled"])
+        self.assertIsNone(result["management_url"])
+        legacy_payload = public_call.call_args_list[2].args[1]
+        self.assertNotIn("p_idempotency_key_hash", legacy_payload)
+        self.assertNotIn("p_management_token_hash", legacy_payload)
+
+    def test_service_listing_falls_back_when_v5_columns_are_not_yet_installed(self):
+        with patch.object(server, "supa", side_effect=[
+            RuntimeError("PGRST204 Could not find cancellation_cutoff_minutes in schema cache"),
+            []
+        ]) as mock_supa:
+            result = server.user_services("user-jwt")
+        self.assertEqual(result, [])
+        self.assertIn("cancellation_cutoff_minutes", mock_supa.call_args_list[0].args[0])
+        self.assertNotIn("cancellation_cutoff_minutes", mock_supa.call_args_list[1].args[0])
+
+    def test_service_creation_falls_back_when_v5_columns_are_not_yet_installed(self):
+        expected = {"id": 12, "name": "Legacy-compatible service"}
+        with patch.object(server, "SUPABASE_SERVER_KEY", ""), \
+             patch.object(server, "supa", side_effect=[
+                 RuntimeError("PGRST204 Could not find cancellation_cutoff_minutes in schema cache"),
+                 [expected]
+             ]) as mock_supa:
+            result = server.create_service({
+                "name": "Legacy-compatible service", "booking_type": "appointment",
+                "duration_minutes": 30, "price": 0, "currency": "INR",
+                "capacity": 1, "public_booking_enabled": False,
+                "cancellation_cutoff_minutes": 120, "reschedule_cutoff_minutes": 90,
+            }, "user-jwt")
+        self.assertEqual(result, expected)
+        self.assertIn("cancellation_cutoff_minutes", mock_supa.call_args_list[0].args[3])
+        self.assertNotIn("cancellation_cutoff_minutes", mock_supa.call_args_list[1].args[3])
+
     def test_public_booking_requires_privacy_acknowledgement(self):
         starts_at, ends_at = self.future_times(30)
         service = {"name": "Consultation", "duration_minutes": 30, "price": 0, "currency": "INR"}
