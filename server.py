@@ -720,7 +720,7 @@ def create_public_booking(body):
 
 
 def user_business_profile(token):
-    rows=supa('ep_business_profiles?select=business_name,support_email,support_phone,website_url,privacy_policy_url,terms_url,updated_at',token)
+    rows=supa('ep_business_profiles?select=business_name,support_email,support_phone,website_url,privacy_policy_url,terms_url,privacy_notice_version,updated_at',token)
     return rows[0] if rows else {}
 
 def validate_optional_https_url(value, label):
@@ -750,9 +750,12 @@ def save_business_profile(body, token):
         'support_phone':phone or None,
         'website_url':validate_optional_https_url(body.get('website_url'),'Website'),
         'privacy_policy_url':validate_optional_https_url(body.get('privacy_policy_url'),'Privacy policy'),
-        'terms_url':validate_optional_https_url(body.get('terms_url'),'Terms')
+        'terms_url':validate_optional_https_url(body.get('terms_url'),'Terms'),
+        'privacy_notice_version':str(body.get('privacy_notice_version','v1')).strip()
     }
-    rows=supa('ep_business_profiles?on_conflict=user_id&select=business_name,support_email,support_phone,website_url,privacy_policy_url,terms_url,updated_at',
+    if not re.fullmatch(r'[A-Za-z0-9._-]{1,32}',profile['privacy_notice_version']):
+        raise ValueError('Privacy notice version must use 1–32 letters, numbers, dots, underscores or hyphens.')
+    rows=supa('ep_business_profiles?on_conflict=user_id&select=business_name,support_email,support_phone,website_url,privacy_policy_url,terms_url,privacy_notice_version,updated_at',
               token,'POST',profile,{'Prefer':'resolution=merge-duplicates,return=representation'})
     if not rows:
         raise RuntimeError('Supabase did not return the saved business profile.')
@@ -913,6 +916,10 @@ class Handler(SimpleHTTPRequestHandler):
                     try: service_id=int(body.get('service_id'))
                     except (TypeError,ValueError): raise ValueError('A valid service ID is required.')
                     enabled=bool(body.get('enabled'))
+                    if enabled:
+                        profile=user_business_profile(token)
+                        if not profile.get('business_name') or not profile.get('privacy_policy_url'):
+                            raise ValueError('Save your business name and an HTTPS privacy notice URL before enabling public bookings.')
                     rows=supa('ep_services?id=eq.'+str(service_id)+'&select=id,name,public_booking_enabled,public_token',token,'PATCH',
                               {'public_booking_enabled':enabled},{'Prefer':'return=representation'})
                     if not rows: raise RuntimeError('Service not found.')
