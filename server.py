@@ -488,7 +488,7 @@ def create_public_booking(body):
     notes=str(body.get('notes','')).strip()
     if not customer_name or len(customer_name)>160:
         raise ValueError('Enter your name (maximum 160 characters).')
-    if not re.fullmatch(r'[^@\\s]+@[^@\\s]+\\.[^@\\s]+',customer_email) or len(customer_email)>254:
+    if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',customer_email) or len(customer_email)>254:
         raise ValueError('Enter a valid email address.')
     if len(customer_phone)>40 or len(notes)>2000:
         raise ValueError('Phone or notes field is too long.')
