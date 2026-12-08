@@ -2,7 +2,7 @@
 
 ## Delivery status — payments remain last
 
-The following non-payment application work has been merged into `main` and deployed to Render. Production database activation and third-party configuration prerequisites remain separate:
+The following non-payment application work has been merged into `main` and deployed to Render. The four current EasyPilot Supabase migrations (`workspace_security_v1`, `booking_schema_v5`, `product_feedback_v1`, and `booking_rpc_server_only_v1`) are applied:
 
 1. Customer support centre — authenticated tickets, customer-only ticket history, staff inbox, role-verified staff replies and optional SMTP reply notifications.
 2. Guided onboarding — first-run checklist, workspace setup links and pilot guidance.
@@ -14,7 +14,7 @@ The following non-payment application work has been merged into `main` and deplo
 
 ## Production activation steps
 
-- Production Supabase migration `workspace_security_v1` and `booking_schema_v5` are applied. Apply `booking_rpc_server_only_v1.sql` after the server-code release, then apply `product_feedback_v1.sql` to activate the already merged customer feedback feature.
+- Production Supabase migrations `workspace_security_v1`, `booking_schema_v5`, `product_feedback_v1`, and `booking_rpc_server_only_v1` are applied and recorded in migration history. The booking-creation RPC is service-role only.
 - Verify shared rate limiting by running the new migration smoke tests against a staging Supabase project; check that Render logs do not show the local-fallback warning.
 - Set the production `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` and `TURNSTILE_REQUIRED=true` values in Render, then test valid, invalid and expired challenges.
 - Configure SMTP if support-reply email notifications are required.
@@ -42,7 +42,7 @@ The database migration preserves existing owner `user_id` records and applies me
 
 ## Remaining limitations — do not market as completed
 
-- The workspace-security and V5 booking migrations are active in production. The server-only booking RPC permission hardening and product-feedback schema are the remaining DB changes for this release.
+- Workspace security, booking self-service, server-only booking RPC permissions and product-feedback schema are active in production.
 - Turnstile is integrated but cannot challenge users until matching site/secret keys are entered in Render.
 - Deletion is a tracked manual request, not an automated full-erasure workflow. Backup and vendor copies require separate handling.
 - No automated retention scheduler for customer/business records.
@@ -62,9 +62,9 @@ GitHub Actions applies the SQL migrations to a clean PostgreSQL 16 database, run
 
 The V5 migration and application UI add private, expiring customer management links for booking lookup/cancellation/rescheduling, service-configurable policy windows, capacity-safe rescheduling, and database-enforced idempotency for repeated public requests. The production V5 migration is applied. A follow-up security patch ensures the booking-creation RPC is service-role only so Turnstile and shared throttling cannot be bypassed through direct PostgREST calls. See `docs/CUSTOMER_BOOKING_SELF_SERVICE.md`.
 
-Production activation requires applying `booking_schema_v5.sql` after `workspace_security_v1.sql`. Turnstile and SMTP remain separate hosting configurations. Cancellation of a paid booking preserves the paid payment state and raises a manual review flag; it does not issue a refund. Payment ledger, refunds and reconciliation remain deferred.
+Production migrations for workspace security, booking self-service and server-only booking creation are applied. Turnstile and SMTP remain separate hosting configurations. Cancellation of a paid booking preserves the paid payment state and raises a manual review flag; it does not issue a refund. Payment ledger, refunds and reconciliation remain deferred.
 
 
 ## Customer success and status V1
 
-The public `/status` page checks application/database availability. AI and email indicators report configuration, not synthetic delivery tests. The signed-in Help & Support page includes product feedback submission and customer-only feedback history; authorized support agents can review feedback in the Staff Inbox. Apply `product_feedback_v1.sql` after the booking V5 migration. This is not a third-party uptime monitor or SLA.
+The public `/status` page checks application/database availability. AI and email indicators report configuration, not synthetic delivery tests. The signed-in Help & Support page includes product feedback submission and customer-only feedback history; authorized support agents can review feedback in the Staff Inbox. The production `product_feedback_v1` migration is applied; RLS restricts each customer's feedback history to their own account. This is not a third-party uptime monitor or SLA.
