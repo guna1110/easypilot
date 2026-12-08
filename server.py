@@ -917,6 +917,7 @@ def create_public_booking(body, remote_ip=''):
     idempotency_hash=hashlib.sha256(idempotency_key.encode('utf-8')).hexdigest()
     raw_management_token=secrets.token_urlsafe(32)
     management_hash=hashlib.sha256(raw_management_token.encode('utf-8')).hexdigest()
+    management_url=_booking_manage_url(raw_management_token)
     result=supa_public('rpc/ep_create_public_booking',{
         'p_public_token':public_token,'p_customer_name':customer_name,'p_customer_email':customer_email,
         'p_customer_phone':customer_phone or None,'p_starts_at':starts_at,'p_ends_at':ends_at,
@@ -951,7 +952,6 @@ def create_public_booking(body, remote_ip=''):
             raise
     start_text=str(result.get('starts_at',starts_at))
     checkout_url=(checkout or {}).get('short_url') or (checkout or {}).get('url')
-    management_url=_booking_manage_url(raw_management_token)
     if checkout_url:
         body_text=('Your booking request has been received. Complete payment to confirm it.\n\n'
                    +'Service: '+service['name']+'\nStart: '+start_text+'\nPayment: '+checkout_url
