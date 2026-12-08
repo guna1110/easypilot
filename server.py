@@ -206,10 +206,11 @@ def user_runs(token): return supa('ep_runs?select=id,created_at,filename,categor
 def user_tasks(token): return supa('ep_tasks?select=id,run_id,task,priority,owner,done,created_at&order=created_at.desc&limit=200',token)
 
 def approve_cloud(result,filename,token):
-    run=supa('ep_runs?select=id',token,'POST',{'filename':filename,'category':result.get('category',''),'customer':result.get('customer',''),'confidence':float(result.get('overall_confidence',0) or 0),'status':'Approved','summary':result.get('summary',''),'result_json':result}, {'Prefer':'return=representation'})
+    owner_id=workspace_identity(token)['owner_user_id']
+    run=supa('ep_runs?select=id',token,'POST',{'user_id':owner_id,'filename':filename,'category':result.get('category',''),'customer':result.get('customer',''),'confidence':float(result.get('overall_confidence',0) or 0),'status':'Approved','summary':result.get('summary',''),'result_json':result}, {'Prefer':'return=representation'})
     if not run: raise RuntimeError('Supabase did not return the new run id.')
     rid=run[0]['id']
-    tasks=[{'run_id':rid,'task':str(t.get('task','')),'priority':str(t.get('priority','Medium')),'owner':str(t.get('owner','Operations'))} for t in result.get('tasks',[]) if str(t.get('task','')).strip()]
+    tasks=[{'user_id':owner_id,'run_id':rid,'task':str(t.get('task','')),'priority':str(t.get('priority','Medium')),'owner':str(t.get('owner','Operations'))} for t in result.get('tasks',[]) if str(t.get('task','')).strip()]
     if tasks: supa('ep_tasks',token,'POST',tasks,{'Prefer':'return=minimal'})
     return rid
 
@@ -270,7 +271,7 @@ def create_service(body, token):
             raise ValueError('Save your business name and an HTTPS privacy notice URL before enabling public bookings.')
     rows = supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,created_at',
                 token, 'POST',
-                {'name':name,'booking_type':booking_type,'description':description,
+                {'user_id':workspace_identity(token)['owner_user_id'],'name':name,'booking_type':booking_type,'description':description,
                  'duration_minutes':duration,'price':price,'currency':currency,'capacity':capacity,'public_booking_enabled':public_enabled},
                 {'Prefer':'return=representation'})
     if not rows:
@@ -414,11 +415,19 @@ def workspace_identity(token):
     email=str(identity.get('email','')).strip().lower()
     if not re.fullmatch(r'[0-9a-fA-F-]{36}',user_id) or not email:
         raise PermissionError('A verified Supabase account is required.')
-    rows=supa_admin(
-        'ep_workspace_memberships?select=owner_user_id,member_user_id,email,role,status'
-        +'&member_user_id=eq.'+user_id,
-        'GET'
-    )
+    try:
+        rows=supa_admin(
+            'ep_workspace_memberships?select=owner_user_id,member_user_id,email,role,status'
+            +'&member_user_id=eq.'+user_id,
+            'GET'
+        )
+    except RuntimeError as e:
+        # During rollout, legacy single-owner workspaces retain their existing access
+        # until the workspace_security_v1.sql migration is applied.
+        if 'ep_workspace_memberships' in str(e) or 'does not exist' in str(e).lower():
+            return {'user_id':user_id,'email':email,'owner_user_id':user_id,
+                    'role':'owner','is_owner':True}
+        raise
     if rows:
         row=rows[0]
         if row.get('status')!='active':
@@ -457,11 +466,11 @@ def invite_workspace_member(body, token):
     if actor['role']=='manager' and role not in {'staff','read_only'}:
         raise PermissionError('Managers can invite staff or read-only members, not other managers.')
     existing=supa_admin(
-        'ep_workspace_memberships?select=member_user_id&owner_user_id=eq.'
-        +actor['owner_user_id']+'&email=ilike.'+email.replace('%','').replace('_',''),
+        'ep_workspace_memberships?select=member_user_id,email&owner_user_id=eq.'
+        +actor['owner_user_id'],
         'GET'
     )
-    if existing:
+    if any(str(x.get('email','')).lower()==email for x in existing):
         raise ValueError('This email already has a workspace membership.')
     invite=supa_auth_admin('invite', 'POST', {'email':email,'data':{'easypilot_workspace_owner':actor['owner_user_id']}})
     member_id=str(invite.get('id') or invite.get('user',{}).get('id') or '')
@@ -1020,6 +1029,7 @@ def save_business_profile(body, token):
     if len(phone)>40:
         raise ValueError('Support phone must be 40 characters or fewer.')
     profile={
+        'user_id':workspace_identity(token)['owner_user_id'],
         'business_name':name,
         'support_email':email or None,
         'support_phone':phone or None,
@@ -1140,7 +1150,7 @@ class Handler(SimpleHTTPRequestHandler):
                 cloud=False; runs=local_runs()
                 if token and SUPABASE_URL and SUPABASE_KEY:
                     cloud=True; runs=user_runs(token)
-                self.send_json(200,{'ok':True,'cloud':cloud,'gemini':bool(API_KEY),'model':MODEL,'runs':len(runs)}); return
+                self.send_json(200,{'ok':True,'cloud':cloud,'gemini':bool(API_KEY),'model':MODEL,'runs':len(runs),'shared_rate_limit':bool(SUPABASE_SERVER_KEY),'turnstile':bool(TURNSTILE_SECRET_KEY and TURNSTILE_SITE_KEY)}); return
             if path=='/api/public/service' and not self.rate_limit('/api/public/service'):
                 return
             if path=='/api/public/service':
