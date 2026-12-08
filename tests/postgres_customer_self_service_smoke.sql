@@ -138,7 +138,15 @@ begin
      or not has_function_privilege('service_role','public.ep_get_customer_booking(text)','EXECUTE')
      or not has_function_privilege('service_role','public.ep_manage_customer_booking(text,text,timestamp with time zone,timestamp with time zone,text)','EXECUTE')
      or not has_function_privilege('service_role','public.ep_create_public_booking(uuid,text,text,text,timestamp with time zone,timestamp with time zone,integer,text,text,boolean,text,text,text)','EXECUTE')
-     or not has_function_privilege('anon','public.ep_get_public_service(uuid)','EXECUTE') then
+     or not has_function_privilege('anon','public.ep_get_public_service(uuid)','EXECUTE')
+     or has_function_privilege('authenticated','public.ep_get_public_service(uuid)','EXECUTE')
+     or not has_function_privilege('service_role','public.ep_get_public_service(uuid)','EXECUTE')
+     or has_function_privilege('anon','public.ep_attach_checkout_session(uuid,text)','EXECUTE')
+     or has_function_privilege('authenticated','public.ep_attach_checkout_session(uuid,text)','EXECUTE')
+     or not has_function_privilege('service_role','public.ep_attach_checkout_session(uuid,text)','EXECUTE')
+     or has_function_privilege('anon','public.ep_cancel_public_booking(uuid)','EXECUTE')
+     or has_function_privilege('authenticated','public.ep_cancel_public_booking(uuid)','EXECUTE')
+     or not has_function_privilege('service_role','public.ep_cancel_public_booking(uuid)','EXECUTE') then
     raise exception 'Customer booking RPC permissions are too broad or too narrow.';
   end if;
 end
