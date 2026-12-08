@@ -184,11 +184,14 @@ class BookingUnitTests(unittest.TestCase):
 
     def test_service_creation_falls_back_when_v5_columns_are_not_yet_installed(self):
         expected = {"id": 12, "name": "Legacy-compatible service"}
+        calls=[]
+        def fake_supa(path, token, method, payload, extra):
+            calls.append((path,dict(payload)))
+            if len(calls)==1:
+                raise RuntimeError("PGRST204 Could not find cancellation_cutoff_minutes in schema cache")
+            return [expected]
         with patch.object(server, "SUPABASE_SERVER_KEY", ""), \
-             patch.object(server, "supa", side_effect=[
-                 RuntimeError("PGRST204 Could not find cancellation_cutoff_minutes in schema cache"),
-                 [expected]
-             ]) as mock_supa:
+             patch.object(server, "supa", side_effect=fake_supa):
             result = server.create_service({
                 "name": "Legacy-compatible service", "booking_type": "appointment",
                 "duration_minutes": 30, "price": 0, "currency": "INR",
@@ -196,8 +199,8 @@ class BookingUnitTests(unittest.TestCase):
                 "cancellation_cutoff_minutes": 120, "reschedule_cutoff_minutes": 90,
             }, "user-jwt")
         self.assertEqual(result, expected)
-        self.assertIn("cancellation_cutoff_minutes", mock_supa.call_args_list[0].args[3])
-        self.assertNotIn("cancellation_cutoff_minutes", mock_supa.call_args_list[1].args[3])
+        self.assertIn("cancellation_cutoff_minutes", calls[0][1])
+        self.assertNotIn("cancellation_cutoff_minutes", calls[1][1])
 
     def test_public_booking_requires_privacy_acknowledgement(self):
         starts_at, ends_at = self.future_times(30)
