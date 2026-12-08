@@ -224,7 +224,7 @@ def user_services(token):
     return supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,public_booking_enabled,public_token,created_at&order=name.asc', token)
 
 def user_bookings(token):
-    return supa('ep_bookings?select=id,service_id,customer_name,customer_email,customer_phone,starts_at,ends_at,quantity,price_total,status,payment_status,notes,created_at,ep_services(name,booking_type,currency)&order=starts_at.desc&limit=500', token)
+    return supa('ep_bookings?select=id,service_id,customer_name,customer_email,customer_phone,starts_at,ends_at,quantity,price_total,status,payment_status,payment_provider,payment_review_required,notes,created_at,ep_services(name,booking_type,currency)&order=starts_at.desc&limit=500', token)
 
 def normalize_booking_datetime(value, label):
     try:
