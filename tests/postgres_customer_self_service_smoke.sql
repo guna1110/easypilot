@@ -95,7 +95,7 @@ begin
   v_second:=public.ep_create_public_booking(
     v_public_token,'Second Customer','second@example.com',null,
     v_start,v_start+interval '30 minutes',1,'Replacement request',
-    'v1',true,repeat('3',64),repeat('4',64),repeat('g',64)
+    'v1',true,repeat('3',64),repeat('4',64),repeat('e',64)
   );
   if coalesce((v_second->>'id')::bigint,0)<=0 then
     raise exception 'Capacity was not released after cancellation.';
@@ -105,12 +105,12 @@ begin
   v_third:=public.ep_create_public_booking(
     v_public_token,'Third Customer','third@example.com',null,
     v_start+interval '60 minutes',v_start+interval '90 minutes',1,'Occupied slot',
-    'v1',true,repeat('5',64),repeat('6',64),repeat('h',64)
+    'v1',true,repeat('5',64),repeat('6',64),repeat('a',64)
   );
   begin
     perform public.ep_manage_customer_booking(
-      repeat('g',64),'reschedule',
-      v_start+interval '60 minutes',v_start+interval '90 minutes',repeat('i',64)
+      repeat('e',64),'reschedule',
+      v_start+interval '60 minutes',v_start+interval '90 minutes',repeat('b',64)
     );
     raise exception 'Reschedule into a full slot unexpectedly succeeded.';
   exception when others then
@@ -118,13 +118,13 @@ begin
   end;
 
   v_rescheduled:=public.ep_manage_customer_booking(
-    repeat('g',64),'reschedule',
-    v_start+interval '120 minutes',v_start+interval '150 minutes',repeat('i',64)
+    repeat('e',64),'reschedule',
+    v_start+interval '120 minutes',v_start+interval '150 minutes',repeat('b',64)
   );
   if v_rescheduled->>'status'<>'pending'
      or v_rescheduled->>'starts_at' is null
-     or public.ep_get_customer_booking(repeat('g',64)) is not null
-     or public.ep_get_customer_booking(repeat('i',64)) is null then
+     or public.ep_get_customer_booking(repeat('e',64)) is not null
+     or public.ep_get_customer_booking(repeat('b',64)) is null then
     raise exception 'Successful reschedule did not update the slot and rotate the token.';
   end if;
 
