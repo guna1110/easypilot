@@ -652,6 +652,8 @@ def create_public_booking(body):
     if not body.get('privacy_acknowledged'):
         raise ValueError('Please acknowledge the service provider privacy notice before submitting.')
     privacy_version=str(body.get('privacy_notice_version','').strip())
+    if privacy_version!=str(service.get('privacy_notice_version') or 'v1'):
+        raise ValueError('The privacy notice has changed. Refresh this page and review it again.')
     if not privacy_version or len(privacy_version)>32:
         raise ValueError('Privacy notice version is missing. Refresh this page and try again.')
     if not customer_name or len(customer_name)>160:
@@ -680,15 +682,19 @@ def create_public_booking(body):
         raise RuntimeError('Supabase did not return the new booking.')
     checkout=None
     provider=PAYMENT_PROVIDER
+    if provider not in {'auto','manual','stripe','razorpay'}:
+        raise RuntimeError('PAYMENT_PROVIDER must be auto, manual, stripe or razorpay.')
     if provider=='auto':
         provider='razorpay' if RAZORPAY_CONFIGURED else ('stripe' if STRIPE_CONFIGURED else 'manual')
     try:
         if float(result.get('price_total',0) or 0)>0 and provider=='razorpay':
+            if not RAZORPAY_CONFIGURED: raise RuntimeError('Razorpay is not configured on the server.')
             checkout=create_razorpay_payment_link(result,service,public_token)
             supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
                        {'razorpay_payment_link_id':checkout['id'],'payment_provider':'razorpay'},
                        {'Prefer':'return=minimal'})
         elif float(result.get('price_total',0) or 0)>0 and provider=='stripe':
+            if not STRIPE_CONFIGURED: raise RuntimeError('Stripe is not configured on the server.')
             checkout=create_stripe_checkout(result,service,public_token)
             supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
                        {'stripe_session_id':checkout['id'],'payment_provider':'stripe'},
@@ -734,7 +740,7 @@ def save_business_profile(body, token):
     phone=str(body.get('support_phone','')).strip()
     if len(name)<2 or len(name)>160:
         raise ValueError('Business name must contain 2–160 characters.')
-    if email and (len(email)>254 or not re.fullmatch(r'[^@\\s]+@[^@\\s]+\\.[^@\\s]+',email)):
+    if email and (len(email)>254 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',email)):
         raise ValueError('Enter a valid support email address.')
     if len(phone)>40:
         raise ValueError('Support phone must be 40 characters or fewer.')
