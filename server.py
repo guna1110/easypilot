@@ -669,6 +669,15 @@ def create_public_booking(body):
     start_dt=datetime.fromisoformat(starts_at); end_dt=datetime.fromisoformat(ends_at)
     if start_dt<=datetime.now(timezone.utc):
         raise ValueError('Choose a future date and time.')
+    provider=PAYMENT_PROVIDER
+    if provider not in {'auto','manual','stripe','razorpay'}:
+        raise RuntimeError('PAYMENT_PROVIDER must be auto, manual, stripe or razorpay.')
+    if provider=='auto':
+        provider='razorpay' if RAZORPAY_CONFIGURED else ('stripe' if STRIPE_CONFIGURED else 'manual')
+    if provider=='razorpay' and not RAZORPAY_CONFIGURED:
+        raise RuntimeError('Razorpay is selected but its API/webhook credentials and server-only Supabase secret are not configured.')
+    if provider=='stripe' and not STRIPE_CONFIGURED:
+        raise RuntimeError('Stripe is selected but its API/webhook credentials and server-only Supabase secret are not configured.')
     duration=round((end_dt-start_dt).total_seconds()/60)
     if duration!=int(service.get('duration_minutes',60)):
         raise ValueError('The selected time range does not match this service duration.')
@@ -681,11 +690,6 @@ def create_public_booking(body):
     if not isinstance(result,dict) or not result.get('id'):
         raise RuntimeError('Supabase did not return the new booking.')
     checkout=None
-    provider=PAYMENT_PROVIDER
-    if provider not in {'auto','manual','stripe','razorpay'}:
-        raise RuntimeError('PAYMENT_PROVIDER must be auto, manual, stripe or razorpay.')
-    if provider=='auto':
-        provider='razorpay' if RAZORPAY_CONFIGURED else ('stripe' if STRIPE_CONFIGURED else 'manual')
     try:
         if float(result.get('price_total',0) or 0)>0 and provider=='razorpay':
             if not RAZORPAY_CONFIGURED: raise RuntimeError('Razorpay is not configured on the server.')
