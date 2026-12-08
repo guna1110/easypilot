@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EasyPilot — Service Status</title>
+<style>
+:root{color-scheme:light;--ink:#172033;--muted:#667085;--line:#e5e7ef;--bg:#f5f6fa;--accent:#5849e8;--good:#087454;--warn:#965a00}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:820px;margin:56px auto;padding:0 20px}.brand{font-weight:900;font-size:22px;letter-spacing:-.5px}.brand span{color:var(--accent)}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px}a{color:var(--accent);text-decoration:none;font-weight:700}
+h1{font-size:32px;letter-spacing:-1px;margin:0 0 8px}.lead{color:var(--muted);margin:0 0 24px}
+.panel{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:0 8px 28px rgba(20,25,50,.04)}
+.overall{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:800;padding-bottom:18px;border-bottom:1px solid var(--line)}
+.dot{width:11px;height:11px;border-radius:50%;background:var(--warn);display:inline-block}.dot.good{background:var(--good)}
+.checks{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px}
+.check{border:1px solid var(--line);border-radius:12px;padding:14px}.name{font-weight:750}.value{font-size:13px;color:var(--muted);margin-top:5px;text-transform:capitalize}
+.meta{font-size:12px;color:var(--muted);margin-top:16px}.note{font-size:12px;color:var(--muted);line-height:1.5;margin-top:18px}
+button{border:0;border-radius:9px;background:var(--accent);color:white;padding:10px 14px;font-weight:700;cursor:pointer}
+footer{margin-top:20px;text-align:center;color:var(--muted);font-size:12px}
+@media(max-width:560px){main{margin:26px auto}.checks{grid-template-columns:1fr}h1{font-size:27px}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand">Easy<span>Pilot</span></div><a href="/">Back to EasyPilot ↗</a></header>
+<h1>Service status</h1>
+<p class="lead">Current availability checks for the EasyPilot application.</p>
+<section class="panel">
+ <div class="overall"><span id="overallDot" class="dot"></span><span id="overallText">Checking service…</span></div>
+ <div id="checks" class="checks"></div>
+ <div class="meta" id="checkedAt">Checking now</div>
+ <p class="note" id="notice">This page checks application and database connectivity. AI and email checks show whether credentials are configured; they do not send test requests. Third-party provider incidents may not be detected here.</p>
+ <div style="margin-top:18px"><button onclick="loadStatus()">Refresh status</button></div>
+</section>
+<footer>EasyPilot service status · <span id="year"></span></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const labels={application:'Application',database:'Database',ai_credentials:'AI credentials',email_delivery:'Email delivery'};
+function statusLabel(v){return String(v||'unknown').replaceAll('_',' ')}
+async function loadStatus(){
+ $('overallText').textContent='Checking service…';$('overallDot').className='dot';
+ try{
+  const r=await fetch('/api/status',{cache:'no-store'});const d=await r.json();
+  if(!r.ok)throw new Error(d.error||'Status check failed');
+  const operational=d.status==='operational';
+  $('overallText').textContent=operational?'All monitored systems operational':'Some services need attention';
+  $('overallDot').className='dot '+(operational?'good':'');
+  $('checks').innerHTML=Object.entries(d.checks||{}).map(([key,value])=>{
+    const good=value==='operational'||value==='configured';
+    const title=labels[key]||key;
+    return '<div class="check"><div class="name">'+title+'</div><div class="value">'+statusLabel(value)+'</div></div>';
+  }).join('');
+  $('checkedAt').textContent='Last checked: '+new Date(d.checked_at).toLocaleString();
+  $('notice').textContent=d.notice||'This page checks application and database connectivity.';
+ }catch(e){
+  $('overallText').textContent='Status unavailable';
+  $('overallDot').className='dot';
+  $('checks').innerHTML='<div class="check"><div class="name">Status endpoint</div><div class="value">'+String(e.message).replace(/[<>&]/g,'')+'</div></div>';
+  $('checkedAt').textContent='Last checked: '+new Date().toLocaleString();
+ }
+}
+$('year').textContent=new Date().getFullYear();loadStatus();
+</script>
+</body>
+</html>

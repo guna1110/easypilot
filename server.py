@@ -1180,6 +1180,73 @@ def create_support_ticket(body, token):
     return rows[0]
 
 
+def list_user_product_feedback(token):
+    return supa(
+        'ep_product_feedback?select=id,feedback_type,rating,message,status,created_at&order=created_at.desc&limit=50',
+        token
+    )
+
+
+def create_product_feedback(body, token):
+    feedback_type=str(body.get('feedback_type','general')).strip().lower()
+    message=str(body.get('message','')).strip()
+    rating=body.get('rating')
+    allowed={'general','bug','feature','experience'}
+    if feedback_type not in allowed:
+        raise ValueError('Choose a valid feedback category.')
+    if len(message)<10 or len(message)>2000:
+        raise ValueError('Feedback must contain 10–2,000 characters.')
+    if rating in ('',None):
+        rating=None
+    else:
+        try: rating=int(rating)
+        except (TypeError,ValueError): raise ValueError('Choose a rating from 1 to 5.')
+        if rating<1 or rating>5:
+            raise ValueError('Choose a rating from 1 to 5.')
+    rows=supa(
+        'ep_product_feedback?select=id,feedback_type,rating,message,status,created_at',
+        token,'POST',
+        {'feedback_type':feedback_type,'rating':rating,'message':message},
+        {'Prefer':'return=representation'}
+    )
+    if not rows:
+        raise RuntimeError('Your feedback could not be saved. Please try again.')
+    return rows[0]
+
+
+def list_staff_product_feedback(token):
+    verify_support_staff(token)
+    return supa_admin(
+        'ep_product_feedback?select=id,user_id,feedback_type,rating,message,status,created_at&order=created_at.desc&limit=200',
+        'GET'
+    )
+
+
+def public_service_status():
+    database='not_configured'
+    if SUPABASE_URL and SUPABASE_KEY:
+        try:
+            supa_public('rpc/ep_get_public_service',{
+                'p_public_token':'00000000-0000-0000-0000-000000000000'
+            })
+            database='operational'
+        except Exception as e:
+            database='degraded'
+            print('[EasyPilot status] Supabase availability check failed:',str(e)[:220])
+    overall='operational' if database=='operational' else 'degraded'
+    return {
+        'status':overall,
+        'checked_at':datetime.now(timezone.utc).isoformat(),
+        'checks':{
+            'application':'operational',
+            'database':database,
+            'ai_credentials':'configured' if API_KEY else 'not_configured',
+            'email_delivery':'configured' if EMAIL_CONFIGURED else 'not_configured'
+        },
+        'notice':'AI and email labels show configuration only; they are not synthetic delivery tests.'
+    }
+
+
 def user_business_profile(token):
     rows=supa('ep_business_profiles?select=business_name,support_email,support_phone,website_url,privacy_policy_url,terms_url,privacy_notice_version,updated_at',token)
     return rows[0] if rows else {}
@@ -1234,11 +1301,13 @@ def booking_analytics(token):
 
 RATE_LIMITS = {
     '/api/support/tickets': (5, RATE_LIMIT_WINDOW_SECONDS),
+    '/api/feedback': (4, RATE_LIMIT_WINDOW_SECONDS),
     '/api/admin/support/update': (20, RATE_LIMIT_WINDOW_SECONDS),
     '/api/public/service': (RATE_LIMIT_PUBLIC_LOOKUPS, RATE_LIMIT_WINDOW_SECONDS),
     '/api/public/bookings': (RATE_LIMIT_PUBLIC_BOOKINGS, RATE_LIMIT_WINDOW_SECONDS),
     '/api/customer/booking': (20, RATE_LIMIT_WINDOW_SECONDS),
     '/api/customer/booking/manage': (5, RATE_LIMIT_WINDOW_SECONDS),
+    '/api/status': (120, RATE_LIMIT_WINDOW_SECONDS),
     '/api/analyze': (RATE_LIMIT_ANALYSIS, RATE_LIMIT_WINDOW_SECONDS),
     '/api/analyze-file': (max(2, RATE_LIMIT_ANALYSIS // 2), RATE_LIMIT_WINDOW_SECONDS)
 }
@@ -1283,7 +1352,7 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('X-Frame-Options','DENY')
         self.send_header('Referrer-Policy','strict-origin-when-cross-origin')
         self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()')
-        if urlsplit(self.path).path in {'/','/index.html'}:
+        if urlsplit(self.path).path in {'/','/index.html','/status','/status.html'}:
             self.send_header('Cache-Control','no-store')
         self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co https://challenges.cloudflare.com; frame-src 'self' https://challenges.cloudflare.com; form-action 'self' https://checkout.stripe.com; base-uri 'self'; frame-ancestors 'none'; object-src 'none'")
         super().end_headers()
@@ -1325,8 +1394,16 @@ class Handler(SimpleHTTPRequestHandler):
         return self.rfile.read(length)
     def do_GET(self):
         path=self.path.split('?',1)[0]
+        if path=='/status':
+            self.path='/status.html'
+            super().do_GET()
+            return
         try:
             token=token_from(self.headers)
+            if path=='/api/status':
+                if not self.rate_limit('/api/status'):
+                    return
+                self.send_json(200,{'ok':True,**public_service_status()}); return
             if path=='/api/config':
                 self.send_json(200,{'ok':True,'supabase_configured':bool(SUPABASE_URL and SUPABASE_KEY),'supabase_url':SUPABASE_URL,'supabase_publishable_key':SUPABASE_KEY,'model':MODEL,'gemini_configured':bool(API_KEY),'email_configured':EMAIL_CONFIGURED,'stripe_configured':STRIPE_CONFIGURED,'razorpay_configured':RAZORPAY_CONFIGURED,'turnstile_site_key':TURNSTILE_SITE_KEY,'turnstile_required':TURNSTILE_REQUIRED,'shared_rate_limit_configured':bool(SUPABASE_SERVER_KEY),'payment_provider':('razorpay' if RAZORPAY_CONFIGURED else ('stripe' if STRIPE_CONFIGURED else 'manual'))}); return
             if path=='/api/health':
@@ -1351,6 +1428,11 @@ class Handler(SimpleHTTPRequestHandler):
             if path=='/api/support/tickets':
                 require_cloud(token)
                 self.send_json(200,{'ok':True,'tickets':user_support_tickets(token)}); return
+            if path=='/api/feedback':
+                require_cloud(token)
+                self.send_json(200,{'ok':True,'feedback':list_user_product_feedback(token)}); return
+            if path=='/api/admin/feedback':
+                self.send_json(200,{'ok':True,'feedback':list_staff_product_feedback(token)}); return
             if path=='/api/admin/support/me':
                 email=verify_support_staff(token)
                 self.send_json(200,{'ok':True,'staff':True,'email':email}); return
@@ -1394,7 +1476,7 @@ class Handler(SimpleHTTPRequestHandler):
         path=self.path.split('?',1)[0]
         if path in RATE_LIMITS and not self.rate_limit(path):
             return
-        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/customer/booking/manage','/api/stripe/webhook','/api/razorpay/webhook','/api/business-profile','/api/support/tickets','/api/admin/support/update','/api/workspace/invite','/api/workspace/member/update','/api/data/deletion-request'}
+        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/customer/booking/manage','/api/stripe/webhook','/api/razorpay/webhook','/api/business-profile','/api/support/tickets','/api/admin/support/update','/api/workspace/invite','/api/workspace/member/update','/api/data/deletion-request','/api/feedback'}
         if path not in allowed: self.send_json(404,{'error':'Not found'}); return
         try:
             raw_body=self.read_json_body(path)
@@ -1412,6 +1494,10 @@ class Handler(SimpleHTTPRequestHandler):
                 require_cloud(token)
                 ticket=create_support_ticket(body,token)
                 self.send_json(201,{'ok':True,'ticket':ticket}); return
+            if path=='/api/feedback':
+                require_cloud(token)
+                feedback=create_product_feedback(body,token)
+                self.send_json(201,{'ok':True,'feedback':feedback}); return
             if path=='/api/admin/support/update':
                 result=update_staff_support_ticket(body,token)
                 self.send_json(200,{'ok':True,**result}); return
