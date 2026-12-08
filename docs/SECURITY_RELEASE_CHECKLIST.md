@@ -70,3 +70,7 @@ Use this checklist before moving from a supervised pilot to public customer traf
 - No SMS/WhatsApp notifications.
 - No fully automated data subject request workflow or organisation-wide retention scheduler.
 - No independent penetration test or formal compliance certification.
+
+
+## V4 payment event reliability
+The latest release records payment state changes and webhook de-duplication atomically in PostgreSQL. Transactional customer emails are stored in a durable outbox and retried by a background worker. This is still not a full payment ledger or refund system; reconcile provider settlement reports against booking records and handle chargebacks/refunds through the provider dashboard.
