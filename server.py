@@ -260,10 +260,15 @@ def create_service(body, token):
         raise ValueError('Price must be a valid non-negative amount.')
     if not re.fullmatch(r'[A-Z]{3}', currency):
         raise ValueError('Currency must be a three-letter code, such as INR or USD.')
+    public_enabled=bool(body.get('public_booking_enabled', False))
+    if public_enabled:
+        profile=user_business_profile(token)
+        if not profile.get('business_name') or not profile.get('privacy_policy_url'):
+            raise ValueError('Save your business name and an HTTPS privacy notice URL before enabling public bookings.')
     rows = supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,created_at',
                 token, 'POST',
                 {'name':name,'booking_type':booking_type,'description':description,
-                 'duration_minutes':duration,'price':price,'currency':currency,'capacity':capacity,'public_booking_enabled':bool(body.get('public_booking_enabled', False))},
+                 'duration_minutes':duration,'price':price,'currency':currency,'capacity':capacity,'public_booking_enabled':public_enabled},
                 {'Prefer':'return=representation'})
     if not rows:
         raise RuntimeError('Supabase did not return the new service.')
@@ -627,9 +632,9 @@ def create_public_booking(body):
         raise RuntimeError('PAYMENT_PROVIDER must be auto, manual, stripe or razorpay.')
     if provider=='auto':
         provider='razorpay' if RAZORPAY_CONFIGURED else ('stripe' if STRIPE_CONFIGURED else 'manual')
-    if provider=='razorpay' and not RAZORPAY_CONFIGURED:
+    if float(service.get('price',0) or 0)>0 and provider=='razorpay' and not RAZORPAY_CONFIGURED:
         raise RuntimeError('Razorpay is selected but its API/webhook credentials and server-only Supabase secret are not configured.')
-    if provider=='stripe' and not STRIPE_CONFIGURED:
+    if float(service.get('price',0) or 0)>0 and provider=='stripe' and not STRIPE_CONFIGURED:
         raise RuntimeError('Stripe is selected but its API/webhook credentials and server-only Supabase secret are not configured.')
     duration=round((end_dt-start_dt).total_seconds()/60)
     if duration!=int(service.get('duration_minutes',60)):
@@ -645,13 +650,11 @@ def create_public_booking(body):
     checkout=None
     try:
         if float(result.get('price_total',0) or 0)>0 and provider=='razorpay':
-            if not RAZORPAY_CONFIGURED: raise RuntimeError('Razorpay is not configured on the server.')
             checkout=create_razorpay_payment_link(result,service,public_token)
             supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
                        {'razorpay_payment_link_id':checkout['id'],'payment_provider':'razorpay'},
                        {'Prefer':'return=minimal'})
         elif float(result.get('price_total',0) or 0)>0 and provider=='stripe':
-            if not STRIPE_CONFIGURED: raise RuntimeError('Stripe is not configured on the server.')
             checkout=create_stripe_checkout(result,service,public_token)
             supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
                        {'stripe_session_id':checkout['id'],'payment_provider':'stripe'},
@@ -955,5 +958,6 @@ print(f'Email configured: {EMAIL_CONFIGURED}')
 print(f'Stripe configured: {STRIPE_CONFIGURED}')
 print('Open http://localhost:3000 in Chrome. Keep this terminal open.')
 if __name__ == '__main__':
-    threading.Thread(target=payment_notification_worker, name='payment-email-outbox', daemon=True).start()
+    if EMAIL_CONFIGURED and SUPABASE_SERVER_KEY:
+        threading.Thread(target=payment_notification_worker, name='payment-email-outbox', daemon=True).start()
     ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
