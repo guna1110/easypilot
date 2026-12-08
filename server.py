@@ -482,6 +482,7 @@ def booking_analytics(token):
 
 RATE_LIMITS = {
     '/api/support/tickets': (5, RATE_LIMIT_WINDOW_SECONDS),
+    '/api/admin/support/update': (20, RATE_LIMIT_WINDOW_SECONDS),
     '/api/public/service': (RATE_LIMIT_PUBLIC_LOOKUPS, RATE_LIMIT_WINDOW_SECONDS),
     '/api/public/bookings': (RATE_LIMIT_PUBLIC_BOOKINGS, RATE_LIMIT_WINDOW_SECONDS),
     '/api/analyze': (RATE_LIMIT_ANALYSIS, RATE_LIMIT_WINDOW_SECONDS),
