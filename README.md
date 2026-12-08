@@ -23,7 +23,7 @@ This is the next revenue-focused layer after Product v3.
 ## Supabase setup
 1. Create a Supabase project.
 2. Open SQL Editor.
-3. Run the SQL files in order: `supabase_schema.sql`, `booking_schema.sql`, `booking_schema_v2.sql`, then `booking_schema_v3.sql`, then `booking_schema_v4.sql`, then `support_schema_v1.sql`.
+3. Run the SQL files in order: `supabase_schema.sql`, `booking_schema.sql`, `booking_schema_v2.sql`, `booking_schema_v3.sql`, `booking_schema_v4.sql`, `support_schema_v1.sql`, `workspace_security_v1.sql`, `booking_schema_v5.sql`, `booking_rpc_server_only_v1.sql`, `product_feedback_v1.sql`, and `rpc_privilege_hardening_v1.sql`.
 4. In Authentication, enable Email/password. On hosted projects, email confirmation is enabled by default; during local testing you may disable confirmation if you want immediate sign-in.
 5. Copy the Project URL to `supabase_url.txt`.
 6. Copy the Publishable key to `supabase_publishable_key.txt`.

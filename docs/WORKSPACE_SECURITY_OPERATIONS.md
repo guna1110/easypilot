@@ -14,10 +14,11 @@ Apply these SQL files in the Supabase SQL Editor in order, if they have not alre
 8. `booking_schema_v5.sql`
 9. `booking_rpc_server_only_v1.sql`
 10. `product_feedback_v1.sql`
+11. `rpc_privilege_hardening_v1.sql`
 
 The workspace migration is additive and preserves existing `user_id` ownership for existing single-user workspaces. Booking self-service and duplicate-request protection are added by the subsequent `booking_schema_v5.sql` migration. It adds an owner-centric workspace membership table; invited users share the owner's existing data only while their membership is active. An inactive/revoked membership does not fall back to a personal workspace.
 
-The workspace migration also replaces RLS policies and booking RPCs. The production project has all four follow-on migrations applied: `workspace_security_v1`, `booking_schema_v5`, `product_feedback_v1`, and `booking_rpc_server_only_v1`. The application calls the booking-creation RPC through the server-only Supabase secret; the final permission migration removes direct `anon` and `authenticated` execute access so clients cannot bypass Turnstile or shared throttling. The GitHub PostgreSQL CI suite applies every migration from an empty database and runs the workspace isolation and booking self-service smoke tests.
+The workspace migration also replaces RLS policies and booking RPCs. The production project has five follow-on migrations applied: `workspace_security_v1`, `booking_schema_v5`, `product_feedback_v1`, `booking_rpc_server_only_v1`, and `rpc_privilege_hardening_v1`. The application calls the booking-creation RPC through the server-only Supabase secret; the final permission migration removes direct `anon` and `authenticated` execute access so clients cannot bypass Turnstile or shared throttling. The permission-hardening migration also locks the unused legacy checkout-attach and public-cancel RPCs to `service_role`, and limits the intentionally public service-card lookup to `anon` only. The current application uses the newer server-only customer-management RPCs. The GitHub PostgreSQL CI suite applies every migration from an empty database and runs the workspace isolation and booking self-service smoke tests.
 
 ## Workspace roles
 
