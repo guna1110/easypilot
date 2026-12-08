@@ -946,24 +946,12 @@ def create_public_booking(body, remote_ip=''):
         'p_idempotency_key_hash':idempotency_hash,'p_request_fingerprint':fingerprint,
         'p_management_token_hash':management_hash
     }
-    try:
-        management_url=_booking_manage_url(raw_management_token)
-        result=supa_public('rpc/ep_create_public_booking',new_rpc_payload)
-        customer_self_service_enabled=True
-    except RuntimeError as error:
-        message=str(error).lower()
-        missing_v5_rpc=('ep_create_public_booking' in message and (
-            'pgrst202' in message or 'could not find the function' in message or 'does not exist' in message
-        ))
-        if not missing_v5_rpc:
-            raise
-        # Keep public booking creation live during deployment. Until the V5
-        # migration is installed, legacy RPC bookings do not have a manage link.
-        legacy_payload={k:v for k,v in new_rpc_payload.items()
-                        if k not in {'p_idempotency_key_hash','p_request_fingerprint','p_management_token_hash'}}
-        result=supa_public('rpc/ep_create_public_booking',legacy_payload)
-        management_url=''
-        customer_self_service_enabled=False
+    management_url=_booking_manage_url(raw_management_token)
+    # Booking creation must go through this server so Turnstile and the shared
+    # rate limiter cannot be bypassed by calling the Supabase RPC directly.
+    # The database grants this RPC to service_role only.
+    result=supa_admin('rpc/ep_create_public_booking','POST',new_rpc_payload)
+    customer_self_service_enabled=True
     if not isinstance(result,dict) or not result.get('id'):
         raise RuntimeError('Supabase did not return the new booking.')
     checkout=None
