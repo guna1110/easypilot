@@ -11,6 +11,7 @@ create table if not exists public.ep_workspace_memberships (
   role text not null check (role in ('manager','staff','read_only')),
   status text not null default 'active' check (status in ('active','revoked')),
   invited_by uuid not null,
+  modified_by uuid,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint ep_workspace_memberships_not_self check (owner_user_id <> member_user_id),
@@ -331,6 +332,7 @@ begin
   if TG_OP <> 'DELETE' then v_new := to_jsonb(NEW); end if;
   v_owner := coalesce((v_new->>'user_id')::uuid, (v_old->>'user_id')::uuid,
                       (v_new->>'owner_user_id')::uuid, (v_old->>'owner_user_id')::uuid);
+  v_actor := coalesce(v_actor,(v_new->>'modified_by')::uuid,(v_new->>'invited_by')::uuid);
   if v_owner is null then
     if TG_OP = 'DELETE' then return OLD; else return NEW; end if;
   end if;
@@ -349,7 +351,15 @@ begin
     owner_user_id, actor_user_id, actor_role, action, target_type, target_id, changed_columns
   ) values (
     v_owner, v_actor,
-    case when v_actor is null then 'system' else public.ep_current_workspace_role() end,
+    case
+      when v_actor is null then 'system'
+      when auth.uid() is not null then public.ep_current_workspace_role()
+      when v_actor = v_owner then 'owner'
+      else coalesce((
+        select m.role from public.ep_workspace_memberships m
+        where m.owner_user_id=v_owner and m.member_user_id=v_actor
+      ),'member')
+    end,
     lower(TG_OP), TG_TABLE_NAME, v_id, coalesce(v_changed,'{}'::text[])
   );
   if TG_OP = 'DELETE' then return OLD; else return NEW; end if;
