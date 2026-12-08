@@ -12,13 +12,14 @@ Apply `booking_schema_v5.sql` after `workspace_security_v1.sql` in the Supabase 
 6. `support_schema_v1.sql`
 7. `workspace_security_v1.sql`
 8. `booking_schema_v5.sql`
-9. `product_feedback_v1.sql` (for the separate feedback feature)
+9. `booking_rpc_server_only_v1.sql`
+10. `product_feedback_v1.sql` (for the separate feedback feature)
 
 The migration is additive and safe to re-run. It adds per-service cancellation/rescheduling cut-off windows (minutes before appointment), idempotency metadata and hashed customer-management tokens. Existing service policies default to 1,440 minutes (24 hours); owners can change these values for new services. Existing bookings retain their current status and payment state.
 
 ## Duplicate-request protection
 
-The public booking form generates an idempotency UUID and keeps it in the browser session while a request is pending/retrying. The server hashes the key and a canonical fingerprint of the request; the database serializes public booking requests on the service row and checks the key before reserving capacity.
+The public booking form generates an idempotency UUID and keeps it in the browser session while a request is pending/retrying. The server hashes the key and a canonical fingerprint of the request; the database serializes public booking requests on the service row and checks the key before reserving capacity. The public service-catalogue RPC is read-only; booking creation is executable by `service_role` only and is called by the EasyPilot server after Turnstile and rate-limit checks.
 
 - A repeated request with the same key and same details returns the existing booking, not another booking row.
 - Reusing that key with different details is rejected.
@@ -66,7 +67,7 @@ CI applies all migrations to a clean PostgreSQL database and tests:
 - previous tokens cannot retrieve the booking after rotation;
 - cancellation releases capacity and preserves paid payment state for manual review;
 - rescheduling into a full slot fails and an available slot succeeds;
-- management RPCs are not executable by browser roles;
+- customer-management RPCs and the booking-creation RPC are not executable by browser roles; only the server role can create bookings;
 - Turnstile success, failure and required-key configuration are unit tested.
 
-Production activation requires the migration to be run on the actual Supabase project. Passing CI does not apply it automatically to production.
+Production migration status is tracked through Supabase migration history. The two migrations `workspace_security_v1` and `booking_schema_v5` have been applied to the Easypilot production project; `booking_rpc_server_only_v1` is the follow-on permission hardening step.
