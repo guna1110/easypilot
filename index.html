@@ -100,6 +100,12 @@
 <div class="section"><button class="btn" id="supportSubmit" onclick="submitSupportTicket()">Send support request</button><span class="status" id="supportStatus"></span></div>
 </div></div>
 <div class="card section"><div class="row"><div><h3 style="margin:0">My support requests</h3><div class="small">Your requests are private to your signed-in account.</div></div><button class="btn secondary" onclick="loadSupportTickets()">Refresh</button></div><div id="supportTicketList" class="section"><div class="empty">Sign in to view your support requests.</div></div></div>
+<div class="card section"><h3 style="margin-top:0">Share product feedback</h3><p class="small">Tell us what is working, what is confusing, or what should be improved. Do not include passwords, API keys or sensitive customer details.</p>
+ <div class="two"><div><div class="label">Feedback type</div><select id="feedbackType"><option value="experience">Product experience</option><option value="feature">Feature idea</option><option value="bug">Bug report</option><option value="general">General feedback</option></select></div><div><div class="label">Rating (optional)</div><select id="feedbackRating"><option value="">No rating</option><option value="5">5 — Excellent</option><option value="4">4 — Good</option><option value="3">3 — Okay</option><option value="2">2 — Poor</option><option value="1">1 — Very poor</option></select></div></div>
+ <div class="section"><div class="label">Your feedback</div><textarea id="feedbackMessage" maxlength="2000" placeholder="What should we improve?"></textarea></div>
+ <div class="section"><button class="btn" id="feedbackSubmit" onclick="submitProductFeedback()">Send feedback</button><span class="status" id="feedbackStatus"></span></div>
+ <div class="section"><div class="row"><b>My previous feedback</b><button class="btn secondary" onclick="loadProductFeedback()">Refresh</button></div><div id="productFeedbackList" class="section"><div class="empty">Sign in to view your feedback.</div></div></div>
+</div>
 </section>
 <section id="staffSupport" class="view">
 <div class="top"><div><h1>Support Inbox</h1><div class="sub">Private staff workspace. Only approved support agents can view or reply to tickets.</div></div><span class="pill ok" id="staffIdentity">Verifying staff access…</span></div>
@@ -114,6 +120,7 @@
 <div class="section row"><span class="small" id="staffTicketCount">Tickets are only visible to authorized staff.</span><button class="btn secondary" onclick="loadStaffTickets()">Refresh inbox</button></div>
 <div id="staffTicketList"><div class="empty">Sign in with an authorized support account to load tickets.</div></div>
 </div>
+<div class="card section"><div class="row"><div><h3 style="margin:0">Customer product feedback</h3><div class="small">Latest feedback submitted by signed-in customers.</div></div><button class="btn secondary" onclick="loadStaffFeedback()">Refresh feedback</button></div><div id="staffFeedbackList" class="section"><div class="empty">Load feedback when needed.</div></div></div>
 <div class="card section" id="staffTicketDetail" style="display:none">
 <div class="row"><div><h3 id="staffDetailSubject" style="margin:0">Ticket</h3><div class="small" id="staffDetailMeta"></div></div><span class="pill" id="staffDetailStatus"></span></div>
 <div class="section"><div class="label">Customer message</div><div class="notice" id="staffDetailMessage" style="white-space:pre-wrap"></div></div>
@@ -167,7 +174,7 @@ const $=id=>document.getElementById(id);
 const templatesData={invoice_intake:'Customer: ABC Manufacturing\nRequest: Automate invoice processing.\nCurrent process: Staff manually read invoices and enter invoice number, date, vendor, total amount and due date into Excel.\nVolume: 500 invoices per month.\nProblem: Data entry takes staff time and causes errors.\nDesired outcome: Extract invoice fields automatically, flag uncertain values, create a review task, and prepare approved data for the finance system.',customer_request:'Customer: Example Co\nRequest: We receive customer service requests by email and manually assign them.\nProblem: Requests are slow to triage and sometimes routed to the wrong team.\nDesired outcome: Classify requests, extract key information, and create the right follow-up tasks.',contract_intake:'Parties: Example Supplier and Example Co\nEffective date: 2026-01-01\nRenewal: Annual\nRequest: Review this contract intake and identify key dates, obligations, missing information and human-review items.',candidate_intake:'Candidate: Ananya Rao\nRole: Data Analyst\nExperience: 2 years\nSkills: Python, SQL, Excel, Tableau\nLocation: Chennai\nRequest: Create a recruiting intake record and follow-up tasks.'};
 function safe(v){return String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
 function toast(t){const x=$('toast');x.textContent=t;x.style.display='block';setTimeout(()=>x.style.display='none',2800)}
-function show(id){document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));$(id).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===id));if(id==='history')loadHistory();if(id==='tasks')loadTasks();if(id==='records')loadRecords();if(id==='bookings')loadBookings();if(id==='support')loadSupportTickets();if(id==='staffSupport')loadStaffTickets();if(id==='dashboard')refreshStats();if(id==='settings')loadWorkspaceSecurity();scrollTo(0,0)}
+function show(id){document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));$(id).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===id));if(id==='history')loadHistory();if(id==='tasks')loadTasks();if(id==='records')loadRecords();if(id==='bookings')loadBookings();if(id==='support'){loadSupportTickets();loadProductFeedback()}if(id==='staffSupport'){loadStaffTickets();loadStaffFeedback()}if(id==='dashboard')refreshStats();if(id==='settings')loadWorkspaceSecurity();scrollTo(0,0)}
 document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>show(b.dataset.view));
 function openAuth(){if(!cloudConfigured){show('settings');toast('Configure Supabase first using the two setup files.');return}$('authModal').classList.add('show')}
 function closeAuth(){$('authModal').classList.remove('show')}
@@ -282,6 +289,37 @@ $('bookingStart').addEventListener('change',syncBookingEnd);
 $('bookingService').addEventListener('change',syncBookingEnd);
 setDefaultBookingTimes();
 
+
+
+async function loadProductFeedback(){
+ const host=$('productFeedbackList');if(!host)return;
+ if(!cloudConfigured||!session){host.innerHTML='<div class="empty">Sign in to view product feedback.</div>';return}
+ try{
+  const d=await api('/api/feedback');
+  host.innerHTML=(d.feedback||[]).length?d.feedback.map(x=>'<div class="booking-item"><div class="row"><b>'+safe(String(x.feedback_type||'general'))+'</b><span class="pill neutral">'+safe(x.status||'submitted')+'</span></div><div class="small">'+safe(new Date(x.created_at).toLocaleString())+(x.rating?' · Rating '+Number(x.rating)+'/5':'')+'</div><p style="white-space:pre-wrap;font-size:13px">'+safe(x.message)+'</p></div>').join(''):'<div class="empty">No feedback submitted yet.</div>';
+ }catch(e){host.innerHTML='<div class="notice">'+safe(e.message)+'</div>'}
+}
+async function submitProductFeedback(){
+ if(!cloudConfigured||!session){openAuth();return}
+ const message=$('feedbackMessage').value.trim();
+ if(message.length<10){toast('Please enter at least 10 characters.');return}
+ const button=$('feedbackSubmit');button.disabled=true;$('feedbackStatus').textContent='Submitting…';
+ const payload={feedback_type:$('feedbackType').value,rating:$('feedbackRating').value||null,message};
+ try{
+  await api('/api/feedback',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  $('feedbackMessage').value='';$('feedbackStatus').textContent='Thank you. Your feedback has been recorded.';
+  toast('Feedback submitted.');await loadProductFeedback();
+ }catch(e){$('feedbackStatus').textContent=e.message;toast(e.message)}
+ finally{button.disabled=false}
+}
+async function loadStaffFeedback(){
+ const host=$('staffFeedbackList');if(!host||!staffAuthorized){if(host)host.textContent='Only authorized support agents can view product feedback.';return}
+ host.textContent='Loading customer feedback…';
+ try{
+  const d=await api('/api/admin/feedback');
+  host.innerHTML=(d.feedback||[]).length?d.feedback.map(x=>'<div class="booking-item"><div class="row"><b>#'+Number(x.id)+' · '+safe(x.feedback_type)+'</b><span class="pill neutral">'+safe(x.status)+'</span></div><div class="small">'+safe(new Date(x.created_at).toLocaleString())+(x.rating?' · Rating '+Number(x.rating)+'/5':'')+' · Account '+safe(x.user_id)+'</div><p style="white-space:pre-wrap;font-size:13px">'+safe(x.message)+'</p></div>').join(''):'<div class="empty">No product feedback received yet.</div>';
+ }catch(e){host.innerHTML='<div class="notice">'+safe(e.message)+'</div>'}
+}
 
 async function loadSupportTickets(){
   if(!cloudConfigured||!session){
