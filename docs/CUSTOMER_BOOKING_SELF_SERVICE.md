@@ -70,4 +70,4 @@ CI applies all migrations to a clean PostgreSQL database and tests:
 - customer-management RPCs and the booking-creation RPC are not executable by browser roles; only the server role can create bookings;
 - Turnstile success, failure and required-key configuration are unit tested.
 
-Production migration status is tracked through Supabase migration history. The two migrations `workspace_security_v1` and `booking_schema_v5` have been applied to the Easypilot production project; `booking_rpc_server_only_v1` is the follow-on permission hardening step.
+Production Supabase migration history confirms `workspace_security_v1`, `booking_schema_v5`, `product_feedback_v1`, and `booking_rpc_server_only_v1` are applied. Booking creation is service-role only; public service lookup remains available for the booking page.
