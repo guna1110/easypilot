@@ -589,7 +589,7 @@ def export_workspace_data(token):
         'runs':supa('ep_runs?select=*&order=created_at.desc&limit=5000',token),
         'tasks':supa('ep_tasks?select=*&order=created_at.desc&limit=10000',token),
         'services':supa('ep_services?select=*&order=created_at.asc&limit=5000',token),
-        'bookings':supa('ep_bookings?select=*&order=created_at.desc&limit=10000',token),
+        'bookings':supa('ep_bookings?select=id,service_id,customer_name,customer_email,customer_phone,starts_at,ends_at,quantity,price_total,status,payment_status,payment_provider,payment_review_required,notes,privacy_notice_version,privacy_acknowledged_at,created_at&order=created_at.desc&limit=10000',token),
         'business_profile':supa('ep_business_profiles?select=*',token),
         'support_tickets':supa('ep_support_tickets?select=*&order=created_at.desc&limit=5000',token)
     }
@@ -1283,6 +1283,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('X-Frame-Options','DENY')
         self.send_header('Referrer-Policy','strict-origin-when-cross-origin')
         self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()')
+        if urlsplit(self.path).path in {'/','/index.html'}:
+            self.send_header('Cache-Control','no-store')
         self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co https://challenges.cloudflare.com; frame-src 'self' https://challenges.cloudflare.com; form-action 'self' https://checkout.stripe.com; base-uri 'self'; frame-ancestors 'none'; object-src 'none'")
         super().end_headers()
     def send_json(self,status,payload):
