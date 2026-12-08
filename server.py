@@ -679,6 +679,39 @@ def create_public_booking(body):
             'message':'Complete payment to confirm your booking.' if checkout_url else 'Your request is pending business confirmation.'}
 
 
+
+def user_support_tickets(token):
+    return supa(
+        'ep_support_tickets?select=id,subject,category,priority,message,status,support_reply,replied_at,created_at,updated_at&order=created_at.desc&limit=100',
+        token
+    )
+
+def create_support_ticket(body, token):
+    subject = str(body.get('subject', '')).strip()
+    category = str(body.get('category', 'general')).strip().lower()
+    priority = str(body.get('priority', 'normal')).strip().lower()
+    message = str(body.get('message', '')).strip()
+    allowed_categories = {'account', 'billing', 'workflow', 'booking', 'bug', 'feature', 'general'}
+    if not subject or len(subject) > 140:
+        raise ValueError('Subject is required and must be 140 characters or fewer.')
+    if category not in allowed_categories:
+        raise ValueError('Choose a valid support category.')
+    if priority not in {'normal', 'high'}:
+        raise ValueError('Choose a valid priority.')
+    if len(message) < 10 or len(message) > 5000:
+        raise ValueError('Please provide 10–5,000 characters of detail.')
+    rows = supa(
+        'ep_support_tickets?select=id,subject,category,priority,message,status,created_at',
+        token,
+        'POST',
+        {'subject': subject, 'category': category, 'priority': priority, 'message': message},
+        {'Prefer': 'return=representation'}
+    )
+    if not rows:
+        raise RuntimeError('Support ticket could not be saved. Please try again.')
+    return rows[0]
+
+
 def user_business_profile(token):
     rows=supa('ep_business_profiles?select=business_name,support_email,support_phone,website_url,privacy_policy_url,terms_url,privacy_notice_version,updated_at',token)
     return rows[0] if rows else {}
@@ -729,6 +762,7 @@ def booking_analytics(token):
 
 
 RATE_LIMITS = {
+    '/api/support/tickets': (5, RATE_LIMIT_WINDOW_SECONDS),
     '/api/public/service': (RATE_LIMIT_PUBLIC_LOOKUPS, RATE_LIMIT_WINDOW_SECONDS),
     '/api/public/bookings': (RATE_LIMIT_PUBLIC_BOOKINGS, RATE_LIMIT_WINDOW_SECONDS),
     '/api/analyze': (RATE_LIMIT_ANALYSIS, RATE_LIMIT_WINDOW_SECONDS),
@@ -821,6 +855,9 @@ class Handler(SimpleHTTPRequestHandler):
                 service=supa_public('rpc/ep_get_public_service',{'p_public_token':public_token})
                 if not service: raise ValueError('This booking page is unavailable or disabled.')
                 self.send_json(200,{'ok':True,'service':service}); return
+            if path=='/api/support/tickets':
+                require_cloud(token)
+                self.send_json(200,{'ok':True,'tickets':user_support_tickets(token)}); return
             if path=='/api/business-profile':
                 require_cloud(token)
                 self.send_json(200,{'ok':True,'profile':user_business_profile(token)}); return
@@ -846,7 +883,7 @@ class Handler(SimpleHTTPRequestHandler):
         path=self.path.split('?',1)[0]
         if path in RATE_LIMITS and not self.rate_limit(path):
             return
-        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/stripe/webhook','/api/razorpay/webhook','/api/business-profile'}
+        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/stripe/webhook','/api/razorpay/webhook','/api/business-profile','/api/support/tickets'}
         if path not in allowed: self.send_json(404,{'error':'Not found'}); return
         try:
             raw_body=self.read_json_body(path)
@@ -860,6 +897,10 @@ class Handler(SimpleHTTPRequestHandler):
                 result=process_stripe_webhook(raw_body,self.headers.get('Stripe-Signature',''))
                 self.send_json(200,result); return
             body=json.loads(raw_body.decode() or '{}'); token=token_from(self.headers)
+            if path=='/api/support/tickets':
+                require_cloud(token)
+                ticket=create_support_ticket(body,token)
+                self.send_json(201,{'ok':True,'ticket':ticket}); return
             if path=='/api/business-profile':
                 require_cloud(token)
                 profile=save_business_profile(body,token)
