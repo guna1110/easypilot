@@ -124,7 +124,7 @@ begin
 
   v_paid_result := public.ep_process_payment_webhook(
     'razorpay','evt_smoke_paid','payment_link.paid','plink_smoke_paid',
-    v_paid_booking_id,'paid',null
+    v_paid_booking_id,'paid',50000,'INR',null
   );
   if v_paid_result->>'booking_status' <> 'confirmed'
      or v_paid_result->>'payment_status' <> 'paid'
@@ -134,7 +134,7 @@ begin
 
   v_paid_result := public.ep_process_payment_webhook(
     'razorpay','evt_smoke_paid','payment_link.paid','plink_smoke_paid',
-    v_paid_booking_id,'paid',null
+    v_paid_booking_id,'paid',50000,'INR',null
   );
   if v_paid_result->>'duplicate' <> 'true' then
     raise exception 'Duplicate payment event was not safely ignored.';
@@ -160,7 +160,7 @@ begin
 
   v_paid_result := public.ep_process_payment_webhook(
     'razorpay','evt_smoke_cancelled','payment_link.paid','plink_smoke_cancelled',
-    v_paid_booking_id,'paid',null
+    v_paid_booking_id,'paid',50000,'INR',null
   );
   if v_paid_result->>'booking_status' <> 'cancelled'
      or v_paid_result->>'payment_status' <> 'paid'
