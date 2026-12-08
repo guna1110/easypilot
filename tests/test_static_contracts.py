@@ -14,6 +14,7 @@ class StaticContractTests(unittest.TestCase):
         v1 = (ROOT / "booking_schema.sql").read_text(encoding="utf-8")
         v2 = (ROOT / "booking_schema_v2.sql").read_text(encoding="utf-8")
         v3 = (ROOT / "booking_schema_v3.sql").read_text(encoding="utf-8")
+        v4 = (ROOT / "booking_schema_v4.sql").read_text(encoding="utf-8")
         self.assertIn("for update", v1.lower())
         self.assertIn("starts_at < p_ends_at", v1)
         self.assertIn("ends_at > p_starts_at", v1)
@@ -29,6 +30,11 @@ class StaticContractTests(unittest.TestCase):
         self.assertIn("ep_webhook_events", v3)
         self.assertIn("ep_claim_webhook_event", v3)
         self.assertIn("processing_status='failed'", v3)
+        self.assertIn("ep_process_payment_webhook", v4)
+        self.assertIn("ep_payment_notifications", v4)
+        self.assertIn("for update skip locked", v4.lower())
+        self.assertIn("ep_claim_payment_notification", v4)
+        self.assertIn("ep_finish_payment_notification", v4)
 
     def test_frontend_has_customer_booking_and_analytics_views(self):
         html = (ROOT / "index.html").read_text(encoding="utf-8")
@@ -41,6 +47,7 @@ class StaticContractTests(unittest.TestCase):
         self.assertIn('id="publicPrivacyAck"', html)
         self.assertIn('id="businessPrivacyUrl"', html)
         self.assertIn("saveBusinessProfile", html)
+        self.assertIn("publicPrivacyVersion", html)
         self.assertIn('data-view="bookings"', html)
 
     def test_no_duplicate_bookings_navigation_item(self):
