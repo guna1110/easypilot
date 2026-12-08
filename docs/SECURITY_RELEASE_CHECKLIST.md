@@ -68,6 +68,7 @@ Use this checklist before moving from a supervised pilot to public customer traf
 - Production Supabase migration `workspace_security_v1.sql` still needs to be applied to activate memberships, audit logs and shared database rate limits.
 - Turnstile requires matching production keys; otherwise CAPTCHA is not active.
 - Data deletion is a tracked request, not automated full erasure; vendor and backup retention requires manual handling.
+- Product feedback is available with customer-only RLS and staff review; status-page checks are basic application/database probes, not external uptime monitoring.
 - Backup retention and a non-production restore drill have not been verified by this implementation.
 - No external WAF, independent penetration test, formal compliance certification, production-scale load test or uptime SLA.
 - No customer self-service booking cancellation/rescheduling.
