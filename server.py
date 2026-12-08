@@ -469,7 +469,7 @@ def verify_stripe_signature(payload, header):
         raise ValueError('Stripe signature verification failed.')
     return json.loads(payload.decode('utf-8'))
 
-def _apply_verified_payment_event(provider, event_id, event_type, external_id, booking_id, payment_status, payment_intent=None):
+def _apply_verified_payment_event(provider, event_id, event_type, external_id, booking_id, payment_status, amount_minor, currency, payment_intent=None):
     result=supa_admin('rpc/ep_process_payment_webhook','POST',{
         'p_provider':provider,
         'p_event_id':event_id,
@@ -477,6 +477,8 @@ def _apply_verified_payment_event(provider, event_id, event_type, external_id, b
         'p_external_id':external_id,
         'p_booking_id':int(booking_id),
         'p_payment_status':payment_status,
+        'p_amount_minor':int(amount_minor or 0),
+        'p_currency':str(currency or '').upper(),
         'p_payment_intent':payment_intent
     })
     if not isinstance(result,dict) or not result.get('received'):
@@ -508,7 +510,7 @@ def process_stripe_webhook(payload, signature):
     else:
         status='failed'
     return _apply_verified_payment_event(
-        'stripe',event_id,kind,session_id,booking_id,status,obj.get('payment_intent')
+        'stripe',event_id,kind,session_id,booking_id,status,obj.get('amount_total'),obj.get('currency'),obj.get('payment_intent')
     )
 
 
@@ -587,7 +589,7 @@ def process_razorpay_webhook(payload, signature, event_id):
     else:
         status='failed'
     return _apply_verified_payment_event(
-        'razorpay',event_id,kind,link_id,booking_id,status,None
+        'razorpay',event_id,kind,link_id,booking_id,status,link.get('amount'),link.get('currency'),None
     )
 
 
