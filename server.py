@@ -469,9 +469,23 @@ def verify_stripe_signature(payload, header):
         raise ValueError('Stripe signature verification failed.')
     return json.loads(payload.decode('utf-8'))
 
+def _apply_verified_payment_event(provider, event_id, event_type, external_id, booking_id, payment_status, payment_intent=None):
+    result=supa_admin('rpc/ep_process_payment_webhook','POST',{
+        'p_provider':provider,
+        'p_event_id':event_id,
+        'p_event_type':event_type,
+        'p_external_id':external_id,
+        'p_booking_id':int(booking_id),
+        'p_payment_status':payment_status,
+        'p_payment_intent':payment_intent
+    })
+    if not isinstance(result,dict) or not result.get('received'):
+        raise RuntimeError('The payment event was not acknowledged by the database.')
+    return result
+
 def process_stripe_webhook(payload, signature):
     event=verify_stripe_signature(payload,signature)
-    kind=event.get('type','')
+    kind=str(event.get('type',''))
     obj=event.get('data',{}).get('object',{})
     event_id=str(event.get('id',''))
     if not event_id:
@@ -481,55 +495,22 @@ def process_stripe_webhook(payload, signature):
         return {'received':True,'ignored':True,'event_type':kind}
     if not STRIPE_CONFIGURED:
         raise RuntimeError('Stripe webhooks require Stripe keys and the server-only Supabase secret key.')
-    claimed=claim_webhook_event('stripe',event_id,kind)
-    if not claimed:
-        return {'received':True,'duplicate':True}
-    try:
-        session_id=str(obj.get('id',''))
-        booking_id=str(obj.get('metadata',{}).get('booking_id',''))
-        if not session_id or not booking_id.isdigit():
-            raise ValueError('Stripe event is missing EasyPilot booking metadata.')
-        if kind in {'checkout.session.completed','checkout.session.async_payment_succeeded'}:
-            if obj.get('payment_status')!='paid':
-                finish_webhook_event('stripe',event_id,'processed')
-                return {'received':True,'ignored':True,'reason':'Checkout session is not paid.'}
-            changes={'payment_status':'paid','status':'confirmed','stripe_payment_intent':obj.get('payment_intent')}
-        elif kind=='checkout.session.expired':
-            changes={'payment_status':'expired','status':'cancelled'}
-        else:
-            changes={'payment_status':'failed','status':'cancelled'}
-        rows=supa_admin('ep_bookings?id=eq.'+booking_id+'&stripe_session_id=eq.'+session_id+'&status=eq.pending',
-                         'PATCH',changes,{'Prefer':'return=representation'})
-        if not rows:
-            # A payment arriving after cancellation must not silently resurrect a capacity slot.
-            existing=supa_admin('ep_bookings?id=eq.'+booking_id+'&stripe_session_id=eq.'+session_id,
-                                'GET',None)
-            if existing and kind in {'checkout.session.completed','checkout.session.async_payment_succeeded'} and obj.get('payment_status')=='paid':
-                supa_admin('ep_bookings?id=eq.'+booking_id,'PATCH',
-                           {'payment_status':'paid','payment_review_required':True,
-                            'stripe_payment_intent':obj.get('payment_intent')},
-                           {'Prefer':'return=minimal'})
-                send_booking_email(existing[0].get('customer_email'),'Payment received — booking needs review',
-                    'We received your payment, but the booking is no longer active. Please contact the business to arrange confirmation or a refund.')
-                finish_webhook_event('stripe',event_id,'processed')
-                return {'received':True,'booking_id':booking_id,'payment_review_required':True}
-            raise RuntimeError('No matching pending booking was found for this Stripe event.')
-        booking=rows[0]
-        service_rows=supa_admin('ep_services?id=eq.'+str(booking['service_id'])+'&select=name','GET',None)
-        service_name=service_rows[0]['name'] if service_rows else 'your booking'
-        if booking.get('status')=='confirmed':
-            send_booking_email(booking.get('customer_email'),'Booking payment received',
-                'Your payment was received and your booking is confirmed.\n\nBooking: '+str(booking['id'])+
-                '\nService: '+service_name+'\nStart: '+str(booking['starts_at']))
-        elif booking.get('status')=='cancelled':
-            send_booking_email(booking.get('customer_email'),'Booking payment not completed',
-                'Your payment was not completed before the Checkout session expired. The booking has been released.')
-        finish_webhook_event('stripe',event_id,'processed')
-        return {'received':True,'booking_id':booking['id'],'payment_status':booking.get('payment_status')}
-    except Exception as e:
-        try: finish_webhook_event('stripe',event_id,'failed',e)
-        except Exception: pass
-        raise
+    session_id=str(obj.get('id',''))
+    booking_id=str(obj.get('metadata',{}).get('booking_id',''))
+    if not session_id or not booking_id.isdigit():
+        raise ValueError('Stripe event is missing EasyPilot booking metadata.')
+    if kind in {'checkout.session.completed','checkout.session.async_payment_succeeded'}:
+        if obj.get('payment_status')!='paid':
+            return {'received':True,'ignored':True,'reason':'Checkout session is not paid.'}
+        status='paid'
+    elif kind=='checkout.session.expired':
+        status='expired'
+    else:
+        status='failed'
+    return _apply_verified_payment_event(
+        'stripe',event_id,kind,session_id,booking_id,status,obj.get('payment_intent')
+    )
+
 
 def verify_razorpay_signature(payload, signature):
     if not RAZORPAY_WEBHOOK_SECRET:
@@ -592,52 +573,22 @@ def process_razorpay_webhook(payload, signature, event_id):
         return {'received':True,'ignored':True,'event_type':kind}
     if not RAZORPAY_CONFIGURED:
         raise RuntimeError('Razorpay API and webhook secrets plus the server-only Supabase key must be configured.')
-    claimed=claim_webhook_event('razorpay',event_id,kind)
-    if not claimed:
-        return {'received':True,'duplicate':True}
-    try:
-        link=event.get('payload',{}).get('payment_link',{}).get('entity',{})
-        link_id=str(link.get('id',''))
-        booking_id=str(link.get('notes',{}).get('booking_id',''))
-        if not link_id or not booking_id.isdigit():
-            raise ValueError('Razorpay event is missing EasyPilot booking metadata.')
-        if kind=='payment_link.paid':
-            if link.get('status')!='paid' or int(link.get('amount_paid',0)) < int(link.get('amount',0)):
-                raise ValueError('Razorpay Payment Link event is not fully paid.')
-            changes={'payment_status':'paid','status':'confirmed','payment_review_required':False}
-        elif kind=='payment_link.expired':
-            changes={'payment_status':'expired','status':'cancelled'}
-        else:
-            changes={'payment_status':'failed','status':'cancelled'}
-        rows=supa_admin('ep_bookings?id=eq.'+booking_id+'&razorpay_payment_link_id=eq.'+link_id+'&status=eq.pending',
-                         'PATCH',changes,{'Prefer':'return=representation'})
-        if not rows:
-            existing=supa_admin('ep_bookings?id=eq.'+booking_id+'&razorpay_payment_link_id=eq.'+link_id,'GET',None)
-            if existing and kind=='payment_link.paid':
-                supa_admin('ep_bookings?id=eq.'+booking_id,'PATCH',
-                           {'payment_status':'paid','payment_review_required':True},
-                           {'Prefer':'return=minimal'})
-                send_booking_email(existing[0].get('customer_email'),'Payment received — booking needs review',
-                    'We received your payment, but the booking is no longer active. Please contact the business to arrange confirmation or a refund.')
-                finish_webhook_event('razorpay',event_id,'processed')
-                return {'received':True,'booking_id':booking_id,'payment_review_required':True}
-            raise RuntimeError('No matching pending booking was found for this Razorpay event.')
-        booking=rows[0]
-        service_rows=supa_admin('ep_services?id=eq.'+str(booking['service_id'])+'&select=name','GET',None)
-        service_name=service_rows[0]['name'] if service_rows else 'your booking'
-        if booking.get('status')=='confirmed':
-            send_booking_email(booking.get('customer_email'),'Booking payment received',
-                'Your payment was received and your booking is confirmed.\n\nBooking: '+str(booking['id'])+
-                '\nService: '+service_name+'\nStart: '+str(booking['starts_at']))
-        else:
-            send_booking_email(booking.get('customer_email'),'Booking payment not completed',
-                'The payment link expired or was cancelled. Your booking request has been released.')
-        finish_webhook_event('razorpay',event_id,'processed')
-        return {'received':True,'booking_id':booking['id'],'payment_status':booking.get('payment_status')}
-    except Exception as e:
-        try: finish_webhook_event('razorpay',event_id,'failed',e)
-        except Exception: pass
-        raise
+    link=event.get('payload',{}).get('payment_link',{}).get('entity',{})
+    link_id=str(link.get('id',''))
+    booking_id=str(link.get('notes',{}).get('booking_id',''))
+    if not link_id or not booking_id.isdigit():
+        raise ValueError('Razorpay event is missing EasyPilot booking metadata.')
+    if kind=='payment_link.paid':
+        if link.get('status')!='paid' or int(link.get('amount_paid',0)) < int(link.get('amount',0)):
+            raise ValueError('Razorpay Payment Link event is not fully paid.')
+        status='paid'
+    elif kind=='payment_link.expired':
+        status='expired'
+    else:
+        status='failed'
+    return _apply_verified_payment_event(
+        'razorpay',event_id,kind,link_id,booking_id,status,None
+    )
 
 
 def create_public_booking(body):
@@ -969,6 +920,31 @@ class Handler(SimpleHTTPRequestHandler):
         print('[EasyPilot]',self.client_address[0],clean_path)
 
 
+
+def payment_notification_worker():
+    while True:
+        try:
+            notice=supa_admin('rpc/ep_claim_payment_notification','POST',{})
+            if not isinstance(notice,dict) or not notice.get('id'):
+                time.sleep(5)
+                continue
+            ok=send_booking_email(
+                notice.get('to_email',''),
+                notice.get('subject','EasyPilot booking update'),
+                notice.get('body','')
+            )
+            supa_admin('rpc/ep_finish_payment_notification','POST',{
+                'p_notification_id':int(notice['id']),
+                'p_success':bool(ok),
+                'p_error':None if ok else 'SMTP is not configured or delivery failed.'
+            })
+            if not ok:
+                time.sleep(5)
+        except Exception as e:
+            print('[EasyPilot notification worker] Delivery processing failed:',str(e)[:300])
+            time.sleep(10)
+
+
 os.chdir(ROOT)
 print(f'EasyPilot Customer v4 running on {HOST}:{PORT}')
 print(f'Gemini configured: {bool(API_KEY)}')
@@ -977,4 +953,5 @@ print(f'Email configured: {EMAIL_CONFIGURED}')
 print(f'Stripe configured: {STRIPE_CONFIGURED}')
 print('Open http://localhost:3000 in Chrome. Keep this terminal open.')
 if __name__ == '__main__':
+    threading.Thread(target=payment_notification_worker, name='payment-email-outbox', daemon=True).start()
     ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
