@@ -268,6 +268,7 @@ async function showPublicBooking(token){
     if(publicService.privacy_policy_url)legalLinks.push('<a style="color:#fff" href="'+safe(publicService.privacy_policy_url)+'" target="_blank" rel="noopener">Privacy notice</a>');
     if(publicService.terms_url)legalLinks.push('<a style="color:#fff" href="'+safe(publicService.terms_url)+'" target="_blank" rel="noopener">Terms and cancellation</a>');
     if(publicService.website_url)legalLinks.push('<a style="color:#fff" href="'+safe(publicService.website_url)+'" target="_blank" rel="noopener">Website</a>');
+    if(publicService.support_email)legalLinks.push('<a style="color:#fff" href="mailto:'+safe(publicService.support_email)+'">Contact</a>');
     $('publicLegalLinks').innerHTML=legalLinks.join(' · ');
     $('publicPrivacyAck').checked=false;
     publicPrivacyVersion=publicService.privacy_notice_version||'v1';
@@ -276,8 +277,8 @@ async function showPublicBooking(token){
     $('publicQuantity').max=publicService.capacity;
     setPublicStartDefault();updatePublicTotal();
     const payment=new URLSearchParams(location.search).get('payment');
-    if(payment==='success'){$('publicMessage').style.display='block';$('publicMessage').textContent='Payment return received. We are verifying the payment securely; the business will confirm your booking by email.'}
-    else if(payment==='cancel'){$('publicMessage').style.display='block';$('publicMessage').textContent='Checkout was cancelled. Your request may have been released; please submit again to retry.'}
+    if(payment==='success'||payment==='return'){$('publicMessage').style.display='block';$('publicMessage').textContent='Payment return received. We are verifying the payment securely; do not retry payment unless the provider says it failed. The business will confirm your booking by email.'}
+    else if(payment==='cancel'){$('publicMessage').style.display='block';$('publicMessage').textContent='Checkout was cancelled. Your request may have been released; please contact the business or submit a new request.'}
   }catch(e){
     $('publicBookingForm').style.display='none';$('publicConfirmation').style.display='block';$('publicConfirmation').textContent=e.message
   }
