@@ -12,3 +12,10 @@ __pycache__/
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Local integration secrets (never commit)
+razorpay_key_secret.txt
+razorpay_webhook_secret.txt
+stripe_secret_key.txt
+stripe_webhook_secret.txt
+smtp_password.txt

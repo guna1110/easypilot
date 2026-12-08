@@ -7,6 +7,7 @@ import os
 import re
 import smtplib
 import sqlite3
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -60,6 +61,18 @@ EMAIL_CONFIGURED = bool(SMTP_HOST and EMAIL_FROM and SMTP_USERNAME and SMTP_PASS
 STRIPE_SECRET_KEY = os.environ.get('STRIPE_SECRET_KEY', '').strip()
 STRIPE_WEBHOOK_SECRET = os.environ.get('STRIPE_WEBHOOK_SECRET', '').strip()
 STRIPE_CONFIGURED = bool(STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET and SUPABASE_SERVER_KEY)
+RAZORPAY_KEY_ID = os.environ.get('RAZORPAY_KEY_ID', '').strip()
+RAZORPAY_KEY_SECRET = os.environ.get('RAZORPAY_KEY_SECRET', '').strip()
+RAZORPAY_WEBHOOK_SECRET = os.environ.get('RAZORPAY_WEBHOOK_SECRET', '').strip()
+RAZORPAY_CONFIGURED = bool(RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET and SUPABASE_SERVER_KEY)
+PAYMENT_PROVIDER = os.environ.get('PAYMENT_PROVIDER', 'auto').strip().lower()
+MAX_REQUEST_BODY_BYTES = 12 * 1024 * 1024
+RATE_LIMIT_WINDOW_SECONDS = int(os.environ.get('RATE_LIMIT_WINDOW_SECONDS', '600'))
+RATE_LIMIT_PUBLIC_BOOKINGS = int(os.environ.get('RATE_LIMIT_PUBLIC_BOOKINGS', '8'))
+RATE_LIMIT_ANALYSIS = int(os.environ.get('RATE_LIMIT_ANALYSIS', '10'))
+RATE_LIMIT_PUBLIC_LOOKUPS = int(os.environ.get('RATE_LIMIT_PUBLIC_LOOKUPS', '60'))
+_RATE_LOCK = threading.Lock()
+_RATE_HITS = {}
 
 
 def db_conn():
@@ -211,7 +224,7 @@ def user_services(token):
     return supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,public_booking_enabled,public_token,created_at&order=name.asc', token)
 
 def user_bookings(token):
-    return supa('ep_bookings?select=id,service_id,customer_name,customer_email,customer_phone,starts_at,ends_at,quantity,price_total,status,payment_status,notes,created_at,ep_services(name,booking_type,currency)&order=starts_at.desc&limit=500', token)
+    return supa('ep_bookings?select=id,service_id,customer_name,customer_email,customer_phone,starts_at,ends_at,quantity,price_total,status,payment_status,payment_provider,payment_review_required,notes,created_at,ep_services(name,booking_type,currency)&order=starts_at.desc&limit=500', token)
 
 def normalize_booking_datetime(value, label):
     try:
@@ -358,6 +371,18 @@ def valid_public_token(value):
     except (ValueError, TypeError, AttributeError):
         raise ValueError('Invalid or missing public booking link.')
 
+
+def claim_webhook_event(provider, event_id, event_type):
+    return supa_admin('rpc/ep_claim_webhook_event','POST',{
+        'p_provider':provider,'p_event_id':event_id,'p_event_type':event_type
+    })
+
+def finish_webhook_event(provider, event_id, status, error=None):
+    return supa_admin('rpc/ep_finish_webhook_event','POST',{
+        'p_provider':provider,'p_event_id':event_id,'p_status':status,
+        'p_error':(str(error)[:500] if error else None)
+    })
+
 def send_booking_email(to_email, subject, body):
     if not EMAIL_CONFIGURED or not to_email:
         return False
@@ -448,38 +473,172 @@ def process_stripe_webhook(payload, signature):
     event=verify_stripe_signature(payload,signature)
     kind=event.get('type','')
     obj=event.get('data',{}).get('object',{})
-    if kind not in {'checkout.session.completed','checkout.session.async_payment_succeeded','checkout.session.expired','checkout.session.async_payment_failed'}:
+    event_id=str(event.get('id',''))
+    if not event_id:
+        raise ValueError('Stripe webhook is missing its event identifier.')
+    supported={'checkout.session.completed','checkout.session.async_payment_succeeded','checkout.session.expired','checkout.session.async_payment_failed'}
+    if kind not in supported:
         return {'received':True,'ignored':True,'event_type':kind}
     if not STRIPE_CONFIGURED:
-        raise RuntimeError('Stripe webhooks require Stripe keys and SUPABASE_SERVICE_ROLE_KEY on the server.')
-    session_id=str(obj.get('id',''))
-    booking_id=str(obj.get('metadata',{}).get('booking_id',''))
-    if not session_id or not booking_id.isdigit():
-        raise ValueError('Stripe event is missing EasyPilot booking metadata.')
-    if kind in {'checkout.session.completed','checkout.session.async_payment_succeeded'}:
-        if obj.get('payment_status')!='paid':
-            return {'received':True,'ignored':True,'reason':'Checkout session is not paid.'}
-        changes={'payment_status':'paid','status':'confirmed','stripe_payment_intent':obj.get('payment_intent')}
-    elif kind=='checkout.session.expired':
-        changes={'payment_status':'expired','status':'cancelled'}
-    else:
-        changes={'payment_status':'failed','status':'cancelled'}
-    rows=supa_admin('ep_bookings?id=eq.'+booking_id+'&stripe_session_id=eq.'+session_id,
-                     'PATCH',changes,{'Prefer':'return=representation'})
-    if not rows:
-        raise RuntimeError('No matching EasyPilot booking was found for this Stripe event.')
-    booking=rows[0]
-    service_rows=supa_admin('ep_services?id=eq.'+str(booking['service_id'])+'&select=name',
-                             'GET',None)
-    service_name=service_rows[0]['name'] if service_rows else 'your booking'
-    if booking.get('status')=='confirmed':
-        send_booking_email(booking.get('customer_email'),'Booking payment received',
-            'Your payment was received and your booking is confirmed.\\n\\nBooking: '+str(booking['id'])+
-            '\\nService: '+service_name+'\\nStart: '+str(booking['starts_at']))
-    elif booking.get('status')=='cancelled':
-        send_booking_email(booking.get('customer_email'),'Booking payment not completed',
-            'Your payment was not completed before the Checkout session expired. The booking has been released.')
-    return {'received':True,'booking_id':booking['id'],'payment_status':booking.get('payment_status')}
+        raise RuntimeError('Stripe webhooks require Stripe keys and the server-only Supabase secret key.')
+    claimed=claim_webhook_event('stripe',event_id,kind)
+    if not claimed:
+        return {'received':True,'duplicate':True}
+    try:
+        session_id=str(obj.get('id',''))
+        booking_id=str(obj.get('metadata',{}).get('booking_id',''))
+        if not session_id or not booking_id.isdigit():
+            raise ValueError('Stripe event is missing EasyPilot booking metadata.')
+        if kind in {'checkout.session.completed','checkout.session.async_payment_succeeded'}:
+            if obj.get('payment_status')!='paid':
+                finish_webhook_event('stripe',event_id,'processed')
+                return {'received':True,'ignored':True,'reason':'Checkout session is not paid.'}
+            changes={'payment_status':'paid','status':'confirmed','stripe_payment_intent':obj.get('payment_intent')}
+        elif kind=='checkout.session.expired':
+            changes={'payment_status':'expired','status':'cancelled'}
+        else:
+            changes={'payment_status':'failed','status':'cancelled'}
+        rows=supa_admin('ep_bookings?id=eq.'+booking_id+'&stripe_session_id=eq.'+session_id+'&status=eq.pending',
+                         'PATCH',changes,{'Prefer':'return=representation'})
+        if not rows:
+            # A payment arriving after cancellation must not silently resurrect a capacity slot.
+            existing=supa_admin('ep_bookings?id=eq.'+booking_id+'&stripe_session_id=eq.'+session_id,
+                                'GET',None)
+            if existing and kind in {'checkout.session.completed','checkout.session.async_payment_succeeded'} and obj.get('payment_status')=='paid':
+                supa_admin('ep_bookings?id=eq.'+booking_id,'PATCH',
+                           {'payment_status':'paid','payment_review_required':True,
+                            'stripe_payment_intent':obj.get('payment_intent')},
+                           {'Prefer':'return=minimal'})
+                send_booking_email(existing[0].get('customer_email'),'Payment received — booking needs review',
+                    'We received your payment, but the booking is no longer active. Please contact the business to arrange confirmation or a refund.')
+                finish_webhook_event('stripe',event_id,'processed')
+                return {'received':True,'booking_id':booking_id,'payment_review_required':True}
+            raise RuntimeError('No matching pending booking was found for this Stripe event.')
+        booking=rows[0]
+        service_rows=supa_admin('ep_services?id=eq.'+str(booking['service_id'])+'&select=name','GET',None)
+        service_name=service_rows[0]['name'] if service_rows else 'your booking'
+        if booking.get('status')=='confirmed':
+            send_booking_email(booking.get('customer_email'),'Booking payment received',
+                'Your payment was received and your booking is confirmed.\n\nBooking: '+str(booking['id'])+
+                '\nService: '+service_name+'\nStart: '+str(booking['starts_at']))
+        elif booking.get('status')=='cancelled':
+            send_booking_email(booking.get('customer_email'),'Booking payment not completed',
+                'Your payment was not completed before the Checkout session expired. The booking has been released.')
+        finish_webhook_event('stripe',event_id,'processed')
+        return {'received':True,'booking_id':booking['id'],'payment_status':booking.get('payment_status')}
+    except Exception as e:
+        try: finish_webhook_event('stripe',event_id,'failed',e)
+        except Exception: pass
+        raise
+
+def verify_razorpay_signature(payload, signature):
+    if not RAZORPAY_WEBHOOK_SECRET:
+        raise RuntimeError('Razorpay webhook secret is not configured.')
+    if not signature or not re.fullmatch(r'[0-9a-fA-F]{64}',signature):
+        raise ValueError('Invalid Razorpay webhook signature.')
+    expected=hmac.new(RAZORPAY_WEBHOOK_SECRET.encode(),payload,hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected,signature.lower()):
+        raise ValueError('Razorpay webhook signature verification failed.')
+    return json.loads(payload.decode('utf-8'))
+
+def create_razorpay_payment_link(booking, service, public_token):
+    if not RAZORPAY_CONFIGURED:
+        return None
+    if str(service.get('currency','INR')).upper()!='INR':
+        raise ValueError('Razorpay checkout is currently enabled for INR-priced services only.')
+    amount=int(round(float(booking.get('price_total',0))*100))
+    if amount < 100:
+        raise ValueError('Razorpay Payment Links require a minimum INR amount of ₹1.')
+    reference='EP-'+str(booking['id'])+'-'+uuid.uuid4().hex[:12]
+    customer={
+        'name':str(booking.get('customer_name','Customer'))[:160],
+        'email':str(booking.get('customer_email',''))[:254]
+    }
+    if booking.get('customer_phone'):
+        customer['contact']=str(booking['customer_phone'])[:40]
+    base=PUBLIC_APP_URL
+    if not base or not base.startswith('https://'):
+        raise RuntimeError('Set PUBLIC_APP_URL to the production HTTPS URL before activating Razorpay.')
+    payload={
+        'amount':amount,'currency':'INR','accept_partial':False,
+        'reference_id':reference,'description':('EasyPilot booking: '+str(service.get('name','Service')))[:200],
+        'customer':customer,'notify':{'sms':False,'email':False},
+        'reminder_enable':False,'expire_by':int(time.time())+1800,
+        'notes':{'booking_id':str(booking['id']),'public_token':valid_public_token(public_token)},
+        'callback_url':base+'/?book='+valid_public_token(public_token)+'&payment=return',
+        'callback_method':'get'
+    }
+    credentials=base64.b64encode((RAZORPAY_KEY_ID+':'+RAZORPAY_KEY_SECRET).encode()).decode()
+    req=Request('https://api.razorpay.com/v1/payment_links',data=json.dumps(payload).encode(),method='POST',
+                headers={'Authorization':'Basic '+credentials,'Content-Type':'application/json'})
+    try:
+        with urlopen(req,timeout=25) as resp:
+            data=json.loads(resp.read().decode())
+    except HTTPError as e:
+        raise RuntimeError('Razorpay Payment Link error: '+e.read().decode(errors='replace')[:900])
+    except URLError as e:
+        raise RuntimeError('Could not reach Razorpay: '+str(e.reason))
+    if not data.get('id') or not data.get('short_url'):
+        raise RuntimeError('Razorpay did not return a Payment Link.')
+    return data
+
+def process_razorpay_webhook(payload, signature, event_id):
+    event=verify_razorpay_signature(payload,signature)
+    if not event_id or len(event_id)>200:
+        raise ValueError('Razorpay event identifier is missing or invalid.')
+    kind=str(event.get('event',''))
+    supported={'payment_link.paid','payment_link.expired','payment_link.cancelled'}
+    if kind not in supported:
+        return {'received':True,'ignored':True,'event_type':kind}
+    if not RAZORPAY_CONFIGURED:
+        raise RuntimeError('Razorpay API and webhook secrets plus the server-only Supabase key must be configured.')
+    claimed=claim_webhook_event('razorpay',event_id,kind)
+    if not claimed:
+        return {'received':True,'duplicate':True}
+    try:
+        link=event.get('payload',{}).get('payment_link',{}).get('entity',{})
+        link_id=str(link.get('id',''))
+        booking_id=str(link.get('notes',{}).get('booking_id',''))
+        if not link_id or not booking_id.isdigit():
+            raise ValueError('Razorpay event is missing EasyPilot booking metadata.')
+        if kind=='payment_link.paid':
+            if link.get('status')!='paid' or int(link.get('amount_paid',0)) < int(link.get('amount',0)):
+                raise ValueError('Razorpay Payment Link event is not fully paid.')
+            changes={'payment_status':'paid','status':'confirmed','payment_review_required':False}
+        elif kind=='payment_link.expired':
+            changes={'payment_status':'expired','status':'cancelled'}
+        else:
+            changes={'payment_status':'failed','status':'cancelled'}
+        rows=supa_admin('ep_bookings?id=eq.'+booking_id+'&razorpay_payment_link_id=eq.'+link_id+'&status=eq.pending',
+                         'PATCH',changes,{'Prefer':'return=representation'})
+        if not rows:
+            existing=supa_admin('ep_bookings?id=eq.'+booking_id+'&razorpay_payment_link_id=eq.'+link_id,'GET',None)
+            if existing and kind=='payment_link.paid':
+                supa_admin('ep_bookings?id=eq.'+booking_id,'PATCH',
+                           {'payment_status':'paid','payment_review_required':True},
+                           {'Prefer':'return=minimal'})
+                send_booking_email(existing[0].get('customer_email'),'Payment received — booking needs review',
+                    'We received your payment, but the booking is no longer active. Please contact the business to arrange confirmation or a refund.')
+                finish_webhook_event('razorpay',event_id,'processed')
+                return {'received':True,'booking_id':booking_id,'payment_review_required':True}
+            raise RuntimeError('No matching pending booking was found for this Razorpay event.')
+        booking=rows[0]
+        service_rows=supa_admin('ep_services?id=eq.'+str(booking['service_id'])+'&select=name','GET',None)
+        service_name=service_rows[0]['name'] if service_rows else 'your booking'
+        if booking.get('status')=='confirmed':
+            send_booking_email(booking.get('customer_email'),'Booking payment received',
+                'Your payment was received and your booking is confirmed.\n\nBooking: '+str(booking['id'])+
+                '\nService: '+service_name+'\nStart: '+str(booking['starts_at']))
+        else:
+            send_booking_email(booking.get('customer_email'),'Booking payment not completed',
+                'The payment link expired or was cancelled. Your booking request has been released.')
+        finish_webhook_event('razorpay',event_id,'processed')
+        return {'received':True,'booking_id':booking['id'],'payment_status':booking.get('payment_status')}
+    except Exception as e:
+        try: finish_webhook_event('razorpay',event_id,'failed',e)
+        except Exception: pass
+        raise
+
 
 def create_public_booking(body):
     public_token=valid_public_token(body.get('token'))
@@ -490,6 +649,13 @@ def create_public_booking(body):
     customer_email=str(body.get('customer_email','')).strip()
     customer_phone=str(body.get('customer_phone','')).strip()
     notes=str(body.get('notes','')).strip()
+    if not body.get('privacy_acknowledged'):
+        raise ValueError('Please acknowledge the service provider privacy notice before submitting.')
+    privacy_version=str(body.get('privacy_notice_version','').strip())
+    if privacy_version!=str(service.get('privacy_notice_version') or 'v1'):
+        raise ValueError('The privacy notice has changed. Refresh this page and review it again.')
+    if not privacy_version or len(privacy_version)>32:
+        raise ValueError('Privacy notice version is missing. Refresh this page and try again.')
     if not customer_name or len(customer_name)>160:
         raise ValueError('Enter your name (maximum 160 characters).')
     if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',customer_email) or len(customer_email)>254:
@@ -503,64 +669,205 @@ def create_public_booking(body):
     start_dt=datetime.fromisoformat(starts_at); end_dt=datetime.fromisoformat(ends_at)
     if start_dt<=datetime.now(timezone.utc):
         raise ValueError('Choose a future date and time.')
+    provider=PAYMENT_PROVIDER
+    if provider not in {'auto','manual','stripe','razorpay'}:
+        raise RuntimeError('PAYMENT_PROVIDER must be auto, manual, stripe or razorpay.')
+    if provider=='auto':
+        provider='razorpay' if RAZORPAY_CONFIGURED else ('stripe' if STRIPE_CONFIGURED else 'manual')
+    if provider=='razorpay' and not RAZORPAY_CONFIGURED:
+        raise RuntimeError('Razorpay is selected but its API/webhook credentials and server-only Supabase secret are not configured.')
+    if provider=='stripe' and not STRIPE_CONFIGURED:
+        raise RuntimeError('Stripe is selected but its API/webhook credentials and server-only Supabase secret are not configured.')
     duration=round((end_dt-start_dt).total_seconds()/60)
     if duration!=int(service.get('duration_minutes',60)):
         raise ValueError('The selected time range does not match this service duration.')
     result=supa_public('rpc/ep_create_public_booking',{
         'p_public_token':public_token,'p_customer_name':customer_name,'p_customer_email':customer_email,
         'p_customer_phone':customer_phone or None,'p_starts_at':starts_at,'p_ends_at':ends_at,
-        'p_quantity':quantity,'p_notes':notes or None
+        'p_quantity':quantity,'p_notes':notes or None,
+        'p_privacy_notice_version':privacy_version,'p_privacy_acknowledged':True
     })
     if not isinstance(result,dict) or not result.get('id'):
         raise RuntimeError('Supabase did not return the new booking.')
     checkout=None
-    if float(result.get('price_total',0) or 0)>0 and STRIPE_CONFIGURED:
-        try:
+    try:
+        if float(result.get('price_total',0) or 0)>0 and provider=='razorpay':
+            if not RAZORPAY_CONFIGURED: raise RuntimeError('Razorpay is not configured on the server.')
+            checkout=create_razorpay_payment_link(result,service,public_token)
+            supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
+                       {'razorpay_payment_link_id':checkout['id'],'payment_provider':'razorpay'},
+                       {'Prefer':'return=minimal'})
+        elif float(result.get('price_total',0) or 0)>0 and provider=='stripe':
+            if not STRIPE_CONFIGURED: raise RuntimeError('Stripe is not configured on the server.')
             checkout=create_stripe_checkout(result,service,public_token)
             supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
-                       {'stripe_session_id':checkout['id']},{'Prefer':'return=minimal'})
-        except Exception:
-            try:
-                supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
-                           {'status':'cancelled','payment_status':'failed'},{'Prefer':'return=minimal'})
-            except Exception as cleanup_error:
-                print('[EasyPilot] Could not release failed Checkout booking:',str(cleanup_error)[:300])
-            raise
+                       {'stripe_session_id':checkout['id'],'payment_provider':'stripe'},
+                       {'Prefer':'return=minimal'})
+    except Exception:
+        try:
+            supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
+                       {'status':'cancelled','payment_status':'failed'},{'Prefer':'return=minimal'})
+        except Exception as cleanup_error:
+            print('[EasyPilot] Could not release failed payment booking:',str(cleanup_error)[:300])
+        raise
     start_text=str(result.get('starts_at',starts_at))
-    if checkout:
-        body_text='Your booking request has been received. Complete payment to confirm it.\\n\\nService: '+service['name']+'\\nStart: '+start_text+'\\nPayment: '+checkout['url']
+    checkout_url=(checkout or {}).get('short_url') or (checkout or {}).get('url')
+    if checkout_url:
+        body_text='Your booking request has been received. Complete payment to confirm it.\n\nService: '+service['name']+'\\nStart: '+start_text+'\\nPayment: '+checkout_url
     else:
         body_text='Your booking request has been received and is awaiting business confirmation.\\n\\nService: '+service['name']+'\\nStart: '+start_text
     email_sent=send_booking_email(customer_email,'EasyPilot booking request received',body_text)
     return {'booking_reference':result['id'],'status':'pending','payment_required':float(result.get('price_total',0) or 0)>0,
-            'payment_configured':bool(checkout),'checkout_url':checkout.get('url') if checkout else None,
-            'email_sent':email_sent,'message':'Complete payment to confirm your booking.' if checkout else 'Your request is pending business confirmation.'}
+            'payment_configured':bool(checkout_url),'payment_provider':provider,
+            'checkout_url':checkout_url,'email_sent':email_sent,
+            'message':'Complete payment to confirm your booking.' if checkout_url else 'Your request is pending business confirmation.'}
+
+
+def user_business_profile(token):
+    rows=supa('ep_business_profiles?select=business_name,support_email,support_phone,website_url,privacy_policy_url,terms_url,privacy_notice_version,updated_at',token)
+    return rows[0] if rows else {}
+
+def validate_optional_https_url(value, label):
+    value=str(value or '').strip()
+    if not value:
+        return None
+    if len(value)>500:
+        raise ValueError(label+' URL is too long.')
+    parsed=urlsplit(value)
+    if parsed.scheme!='https' or not parsed.netloc or parsed.username or parsed.password:
+        raise ValueError(label+' must be a valid HTTPS URL.')
+    return value
+
+def save_business_profile(body, token):
+    name=str(body.get('business_name','')).strip()
+    email=str(body.get('support_email','')).strip()
+    phone=str(body.get('support_phone','')).strip()
+    if len(name)<2 or len(name)>160:
+        raise ValueError('Business name must contain 2–160 characters.')
+    if email and (len(email)>254 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',email)):
+        raise ValueError('Enter a valid support email address.')
+    if len(phone)>40:
+        raise ValueError('Support phone must be 40 characters or fewer.')
+    profile={
+        'business_name':name,
+        'support_email':email or None,
+        'support_phone':phone or None,
+        'website_url':validate_optional_https_url(body.get('website_url'),'Website'),
+        'privacy_policy_url':validate_optional_https_url(body.get('privacy_policy_url'),'Privacy policy'),
+        'terms_url':validate_optional_https_url(body.get('terms_url'),'Terms'),
+        'privacy_notice_version':str(body.get('privacy_notice_version','v1')).strip()
+    }
+    if not re.fullmatch(r'[A-Za-z0-9._-]{1,32}',profile['privacy_notice_version']):
+        raise ValueError('Privacy notice version must use 1–32 letters, numbers, dots, underscores or hyphens.')
+    rows=supa('ep_business_profiles?on_conflict=user_id&select=business_name,support_email,support_phone,website_url,privacy_policy_url,terms_url,privacy_notice_version,updated_at',
+              token,'POST',profile,{'Prefer':'resolution=merge-duplicates,return=representation'})
+    if not rows:
+        raise RuntimeError('Supabase did not return the saved business profile.')
+    return rows[0]
+
+
 
 def booking_analytics(token):
     return supa('rpc/ep_booking_analytics',token,'POST',{})
 
 
 
+RATE_LIMITS = {
+    '/api/public/service': (RATE_LIMIT_PUBLIC_LOOKUPS, RATE_LIMIT_WINDOW_SECONDS),
+    '/api/public/bookings': (RATE_LIMIT_PUBLIC_BOOKINGS, RATE_LIMIT_WINDOW_SECONDS),
+    '/api/analyze': (RATE_LIMIT_ANALYSIS, RATE_LIMIT_WINDOW_SECONDS),
+    '/api/analyze-file': (max(2, RATE_LIMIT_ANALYSIS // 2), RATE_LIMIT_WINDOW_SECONDS)
+}
+TRUST_PROXY_HEADERS = os.environ.get('TRUST_PROXY_HEADERS','false').lower() in {'1','true','yes'}
+
+def allow_request(client_ip, route):
+    limit=RATE_LIMITS.get(route)
+    if not limit:
+        return True, 0
+    maximum,window=limit
+    now=time.monotonic()
+    key=(client_ip,route)
+    with _RATE_LOCK:
+        hits=_RATE_HITS.setdefault(key,[])
+        hits[:]=[stamp for stamp in hits if now-stamp<window]
+        if len(hits)>=maximum:
+            return False,max(1,int(window-(now-hits[0])))
+        hits.append(now)
+        if len(_RATE_HITS)>10000:
+            cutoff=now-window
+            for old_key,stamps in list(_RATE_HITS.items()):
+                if not stamps or stamps[-1]<cutoff:
+                    _RATE_HITS.pop(old_key,None)
+    return True,0
+
+
+
 class Handler(SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('X-Frame-Options','DENY')
+        self.send_header('Referrer-Policy','strict-origin-when-cross-origin')
+        self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()')
+        self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co; form-action 'self' https://checkout.stripe.com; base-uri 'self'; frame-ancestors 'none'; object-src 'none'")
+        super().end_headers()
     def send_json(self,status,payload):
         raw=json.dumps(payload,ensure_ascii=False).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(raw)
+    def rate_limit(self,route):
+        client_ip=self.client_address[0]
+        if TRUST_PROXY_HEADERS:
+            forwarded=self.headers.get('X-Forwarded-For','')
+            if forwarded.strip():
+                client_ip=forwarded.split(',')[-1].strip() or client_ip
+        allowed,retry=allow_request(client_ip,route)
+        if not allowed:
+            self.send_response(429)
+            self.send_header('Retry-After',str(retry))
+            self.send_header('Content-Length','0')
+            self.end_headers()
+            return False
+        return True
+    def read_json_body(self,path):
+        try:
+            length=int(self.headers.get('Content-Length','0'))
+        except ValueError:
+            raise ValueError('Invalid request size.')
+        if length<0:
+            raise ValueError('Invalid request size.')
+        limits={
+            '/api/public/bookings':32768,
+            '/api/stripe/webhook':1024*1024,
+            '/api/razorpay/webhook':1024*1024,
+            '/api/analyze-file':MAX_REQUEST_BODY_BYTES,
+        }
+        limit=limits.get(path,1024*1024)
+        if length>limit:
+            self.send_json(413,{'error':'Request is larger than the allowed size.'})
+            return None
+        if length==0:
+            return b''
+        return self.rfile.read(length)
     def do_GET(self):
         path=self.path.split('?',1)[0]
         try:
             token=token_from(self.headers)
             if path=='/api/config':
-                self.send_json(200,{'ok':True,'supabase_configured':bool(SUPABASE_URL and SUPABASE_KEY),'supabase_url':SUPABASE_URL,'supabase_publishable_key':SUPABASE_KEY,'model':MODEL,'gemini_configured':bool(API_KEY),'email_configured':EMAIL_CONFIGURED,'stripe_configured':STRIPE_CONFIGURED}); return
+                self.send_json(200,{'ok':True,'supabase_configured':bool(SUPABASE_URL and SUPABASE_KEY),'supabase_url':SUPABASE_URL,'supabase_publishable_key':SUPABASE_KEY,'model':MODEL,'gemini_configured':bool(API_KEY),'email_configured':EMAIL_CONFIGURED,'stripe_configured':STRIPE_CONFIGURED,'razorpay_configured':RAZORPAY_CONFIGURED,'payment_provider':('razorpay' if RAZORPAY_CONFIGURED else ('stripe' if STRIPE_CONFIGURED else 'manual'))}); return
             if path=='/api/health':
                 cloud=False; runs=local_runs()
                 if token and SUPABASE_URL and SUPABASE_KEY:
                     cloud=True; runs=user_runs(token)
                 self.send_json(200,{'ok':True,'cloud':cloud,'gemini':bool(API_KEY),'model':MODEL,'runs':len(runs)}); return
+            if path=='/api/public/service' and not self.rate_limit('/api/public/service'):
+                return
             if path=='/api/public/service':
                 qs=parse_qs(urlsplit(self.path).query)
                 public_token=valid_public_token(qs.get('token',[''])[0])
                 service=supa_public('rpc/ep_get_public_service',{'p_public_token':public_token})
                 if not service: raise ValueError('This booking page is unavailable or disabled.')
                 self.send_json(200,{'ok':True,'service':service}); return
+            if path=='/api/business-profile':
+                require_cloud(token)
+                self.send_json(200,{'ok':True,'profile':user_business_profile(token)}); return
             if path=='/api/booking/analytics':
                 require_cloud(token)
                 self.send_json(200,{'ok':True,'analytics':booking_analytics(token)}); return
@@ -581,14 +888,26 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e: self.send_json(500,{'error':str(e)})
     def do_POST(self):
         path=self.path.split('?',1)[0]
-        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/stripe/webhook'}
+        if path in RATE_LIMITS and not self.rate_limit(path):
+            return
+        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/stripe/webhook','/api/razorpay/webhook','/api/business-profile'}
         if path not in allowed: self.send_json(404,{'error':'Not found'}); return
         try:
-            raw_body=self.rfile.read(int(self.headers.get('Content-Length','0')))
+            raw_body=self.read_json_body(path)
+            if raw_body is None:
+                return
+            if path=='/api/razorpay/webhook':
+                result=process_razorpay_webhook(raw_body,self.headers.get('X-Razorpay-Signature',''),
+                                                self.headers.get('X-Razorpay-Event-Id',''))
+                self.send_json(200,result); return
             if path=='/api/stripe/webhook':
                 result=process_stripe_webhook(raw_body,self.headers.get('Stripe-Signature',''))
                 self.send_json(200,result); return
             body=json.loads(raw_body.decode() or '{}'); token=token_from(self.headers)
+            if path=='/api/business-profile':
+                require_cloud(token)
+                profile=save_business_profile(body,token)
+                self.send_json(200,{'ok':True,'profile':profile}); return
             if path=='/api/public/bookings':
                 result=create_public_booking(body)
                 self.send_json(201,{'ok':True,**result}); return
@@ -601,6 +920,10 @@ class Handler(SimpleHTTPRequestHandler):
                     try: service_id=int(body.get('service_id'))
                     except (TypeError,ValueError): raise ValueError('A valid service ID is required.')
                     enabled=bool(body.get('enabled'))
+                    if enabled:
+                        profile=user_business_profile(token)
+                        if not profile.get('business_name') or not profile.get('privacy_policy_url'):
+                            raise ValueError('Save your business name and an HTTPS privacy notice URL before enabling public bookings.')
                     rows=supa('ep_services?id=eq.'+str(service_id)+'&select=id,name,public_booking_enabled,public_token',token,'PATCH',
                               {'public_booking_enabled':enabled},{'Prefer':'return=representation'})
                     if not rows: raise RuntimeError('Service not found.')
@@ -635,8 +958,16 @@ class Handler(SimpleHTTPRequestHandler):
             text=str(body.get('text','')).strip();
             if not text: raise RuntimeError('No input text supplied.')
             self.send_json(200,{'ok':True,'analysis':analyze(text),'model':MODEL})
-        except Exception as e: self.send_json(500,{'error':str(e)})
-    def log_message(self,fmt,*args): print('[EasyPilot]',fmt%args)
+        except PermissionError as e: self.send_json(401,{'error':str(e)})
+        except ValueError as e: self.send_json(400,{'error':str(e)})
+        except Exception as e:
+            print('[EasyPilot] Request failed on '+path+': '+str(e)[:500])
+            self.send_json(500,{'error':str(e)[:500]})
+    def log_message(self,fmt,*args):
+        # Never log query strings; public booking tokens are carried there.
+        clean_path=urlsplit(self.path).path
+        print('[EasyPilot]',self.client_address[0],clean_path)
+
 
 os.chdir(ROOT)
 print(f'EasyPilot Customer v4 running on {HOST}:{PORT}')
