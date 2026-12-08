@@ -12,6 +12,7 @@ Apply `booking_schema_v5.sql` after `workspace_security_v1.sql` in the Supabase 
 6. `support_schema_v1.sql`
 7. `workspace_security_v1.sql`
 8. `booking_schema_v5.sql`
+9. `product_feedback_v1.sql` (for the separate feedback feature)
 
 The migration is additive and safe to re-run. It adds per-service cancellation/rescheduling cut-off windows (minutes before appointment), idempotency metadata and hashed customer-management tokens. Existing service policies default to 1,440 minutes (24 hours); owners can change these values for new services. Existing bookings retain their current status and payment state.
 
