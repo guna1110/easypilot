@@ -33,7 +33,11 @@ class BookingUnitTests(unittest.TestCase):
 
     def test_service_creation_passes_public_setting_to_supabase(self):
         expected = {"id": 9, "name": "Consultation", "public_booking_enabled": True}
-        with patch.object(server, "supa", return_value=[expected]) as mock_supa:
+        with patch.object(server, "supa", return_value=[expected]) as mock_supa, \
+             patch.object(server, "user_business_profile", return_value={
+                 "business_name": "Demo Clinic",
+                 "privacy_policy_url": "https://example.com/privacy",
+             }):
             actual = server.create_service({
                 "name": "Consultation", "booking_type": "consultation",
                 "duration_minutes": 30, "price": 500, "currency": "INR",
@@ -41,6 +45,22 @@ class BookingUnitTests(unittest.TestCase):
             }, "user-jwt")
         self.assertEqual(actual, expected)
         self.assertTrue(mock_supa.call_args.args[3]["public_booking_enabled"])
+
+    def test_public_service_creation_requires_a_business_privacy_profile(self):
+        with patch.object(server, "supa") as mock_supa, \
+             patch.object(server, "user_business_profile", return_value={}):
+            with self.assertRaisesRegex(ValueError, "privacy notice URL"):
+                server.create_service({
+                    "name": "Consultation",
+                    "booking_type": "consultation",
+                    "duration_minutes": 30,
+                    "price": 500,
+                    "currency": "INR",
+                    "capacity": 1,
+                    "public_booking_enabled": True,
+                }, "user-jwt")
+        mock_supa.assert_not_called()
+
 
     def test_service_rejects_invalid_currency_before_database_write(self):
         with patch.object(server, "supa") as mock_supa:
