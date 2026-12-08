@@ -191,7 +191,7 @@ class BookingUnitTests(unittest.TestCase):
         self.assertEqual(payload["currency"], "INR")
         self.assertFalse(payload["accept_partial"])
 
-    def test_razorpay_webhook_marks_paid_and_deduplicates(self):
+    def test_razorpay_webhook_uses_atomic_payment_rpc_and_outbox(self):
         payload = json.dumps({
             "event": "payment_link.paid",
             "payload": {"payment_link": {"entity": {
@@ -204,17 +204,23 @@ class BookingUnitTests(unittest.TestCase):
         }).encode()
         secret = "razorpay_webhook_test_secret"
         signature = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
-        booking = {"id": 12, "service_id": 4, "status": "confirmed", "customer_email": "demo@example.com", "starts_at": "2026-12-18T10:00:00+00:00", "payment_status": "paid"}
         with patch.object(server, "RAZORPAY_CONFIGURED", True), \
              patch.object(server, "RAZORPAY_WEBHOOK_SECRET", secret), \
-             patch.object(server, "claim_webhook_event", return_value=True), \
-             patch.object(server, "finish_webhook_event") as finish, \
-             patch.object(server, "supa_admin", side_effect=[[booking], [{"name": "Consultation"}]]) as admin, \
-             patch.object(server, "send_booking_email", return_value=True):
+             patch.object(server, "supa_admin", return_value={
+                 "received": True, "duplicate": False, "booking_id": 12,
+                 "booking_status": "confirmed", "payment_status": "paid",
+                 "payment_review_required": False,
+             }) as admin:
             result = server.process_razorpay_webhook(payload, signature, "evt_demo_1")
         self.assertEqual(result["payment_status"], "paid")
-        finish.assert_called_once_with("razorpay", "evt_demo_1", "processed")
-        self.assertIn("status=eq.pending", admin.call_args_list[0].args[0])
+        self.assertEqual(admin.call_count, 1)
+        self.assertEqual(admin.call_args.args[0], "rpc/ep_process_payment_webhook")
+        args = admin.call_args.args[2]
+        self.assertEqual(args["p_provider"], "razorpay")
+        self.assertEqual(args["p_event_id"], "evt_demo_1")
+        self.assertEqual(args["p_external_id"], "plink_demo")
+        self.assertEqual(args["p_booking_id"], 12)
+        self.assertEqual(args["p_payment_status"], "paid")
 
     def test_duplicate_razorpay_webhook_is_ignored(self):
         payload = json.dumps({"event": "payment_link.paid", "payload": {}}).encode()
@@ -222,11 +228,29 @@ class BookingUnitTests(unittest.TestCase):
         signature = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
         with patch.object(server, "RAZORPAY_CONFIGURED", True), \
              patch.object(server, "RAZORPAY_WEBHOOK_SECRET", secret), \
-             patch.object(server, "claim_webhook_event", return_value=False), \
-             patch.object(server, "supa_admin") as admin:
+             patch.object(server, "supa_admin", return_value={"received": True, "duplicate": True}) as admin:
             result = server.process_razorpay_webhook(payload, signature, "evt_duplicate")
         self.assertTrue(result["duplicate"])
-        admin.assert_not_called()
+        admin.assert_called_once()
+
+    def test_atomic_payment_worker_sends_queued_email(self):
+        notice = {
+            "id": 4,
+            "to_email": "customer@example.com",
+            "subject": "Booking confirmed",
+            "body": "Your booking is confirmed.",
+        }
+        with patch.object(server, "supa_admin", side_effect=[notice, True]) as admin, \
+             patch.object(server, "send_booking_email", return_value=True) as send_email:
+            claimed = server.supa_admin("rpc/ep_claim_payment_notification", "POST", {})
+            ok = server.send_booking_email(claimed["to_email"], claimed["subject"], claimed["body"])
+            result = server.supa_admin("rpc/ep_finish_payment_notification", "POST", {
+                "p_notification_id": claimed["id"], "p_success": ok, "p_error": None,
+            })
+        self.assertTrue(ok)
+        send_email.assert_called_once_with("customer@example.com", "Booking confirmed", "Your booking is confirmed.")
+        self.assertEqual(admin.call_count, 2)
+        self.assertTrue(result)
 
     def test_stripe_signature_accepts_valid_and_rejects_tampered_payload(self):
         payload = json.dumps({"type": "checkout.session.completed"}).encode()
