@@ -11,8 +11,17 @@ declare
   v_result jsonb;
   v_cancelled_id bigint;
   v_analytics jsonb;
+  v_public_details jsonb;
+  v_claim boolean;
 begin
   perform set_config('request.jwt.claim.sub', v_user::text, true);
+
+  insert into public.ep_business_profiles(
+    user_id,business_name,support_email,privacy_policy_url,terms_url,privacy_notice_version
+  ) values (
+    v_user,'Smoke Test Clinic','support@example.com',
+    'https://example.com/privacy','https://example.com/terms','v1'
+  );
 
   insert into public.ep_services
     (name, booking_type, duration_minutes, price, currency, capacity)
@@ -21,7 +30,7 @@ begin
 
   perform public.ep_create_booking(
     v_service_id, 'Staff Customer', 'staff@example.com', null,
-    v_start, v_start + interval '30 minutes', 1, null
+    v_start, v_start + interval '30 minutes', 1, null, 'v1', true
   );
 
   begin
@@ -40,6 +49,14 @@ begin
     (name, booking_type, duration_minutes, price, currency, capacity, public_booking_enabled)
   values ('Smoke Test Public Service', 'consultation', 30, 0, 'INR', 1, true)
   returning id, public_token into v_public_service_id, v_public_token;
+
+  v_public_details := public.ep_get_public_service(v_public_token);
+  if v_public_details->>'business_name' <> 'Smoke Test Clinic' then
+    raise exception 'Public service did not return the business profile.';
+  end if;
+  if v_public_details->>'privacy_policy_url' <> 'https://example.com/privacy' then
+    raise exception 'Public service did not return the configured privacy notice URL.';
+  end if;
 
   v_result := public.ep_create_public_booking(
     v_public_token, 'Public Customer', 'public@example.com', null,
@@ -83,6 +100,26 @@ begin
   if (v_analytics->>'cancelled')::integer <> 1 then
     raise exception 'Analytics cancellation count mismatch.';
   end if;
+
+  v_claim := public.ep_claim_webhook_event('razorpay','evt_smoke_test','payment_link.paid');
+  if not v_claim then
+    raise exception 'First webhook event claim was not accepted.';
+  end if;
+  v_claim := public.ep_claim_webhook_event('razorpay','evt_smoke_test','payment_link.paid');
+  if v_claim then
+    raise exception 'Duplicate webhook event claim was incorrectly accepted.';
+  end if;
+  perform public.ep_finish_webhook_event('razorpay','evt_smoke_test','failed','test retry');
+  v_claim := public.ep_claim_webhook_event('razorpay','evt_smoke_test','payment_link.paid');
+  if not v_claim then
+    raise exception 'Failed webhook event could not be reclaimed for retry.';
+  end if;
+  perform public.ep_finish_webhook_event('razorpay','evt_smoke_test','processed',null);
+  v_claim := public.ep_claim_webhook_event('razorpay','evt_smoke_test','payment_link.paid');
+  if v_claim then
+    raise exception 'Processed webhook event was incorrectly re-claimed.';
+  end if;
+
 end
 $$;
 
