@@ -120,7 +120,7 @@ begin
   if v_rows<>1 then raise exception 'Manager could not update a service.'; end if;
   if not public.ep_workspace_can('audit_read') then raise exception 'Manager cannot read audit metadata.'; end if;
 end
-$;
+$$;
 
 -- The workspace's audit is accessible to managers/owners only; sensitive values are not copied.
 reset role;
