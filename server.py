@@ -233,8 +233,21 @@ def require_cloud(token):
     if not (SUPABASE_URL and SUPABASE_KEY):
         raise RuntimeError('Supabase is not configured.')
 
+def _missing_booking_v5_service_columns(error):
+    message=str(error).lower()
+    return ('cancellation_cutoff_minutes' in message or 'reschedule_cutoff_minutes' in message) and (
+        'pgrst204' in message or 'schema cache' in message or 'does not exist' in message
+    )
+
+
 def user_services(token):
-    return supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,cancellation_cutoff_minutes,reschedule_cutoff_minutes,is_active,public_booking_enabled,public_token,created_at&order=name.asc', token)
+    try:
+        return supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,cancellation_cutoff_minutes,reschedule_cutoff_minutes,is_active,public_booking_enabled,public_token,created_at&order=name.asc', token)
+    except RuntimeError as error:
+        if not _missing_booking_v5_service_columns(error):
+            raise
+        # Keep legacy booking pages usable while the V5 schema is being applied.
+        return supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,public_booking_enabled,public_token,created_at&order=name.asc', token)
 
 def user_bookings(token):
     return supa('ep_bookings?select=id,service_id,customer_name,customer_email,customer_phone,starts_at,ends_at,quantity,price_total,status,payment_status,payment_provider,payment_review_required,notes,created_at,ep_services(name,booking_type,currency)&order=starts_at.desc&limit=500', token)
@@ -289,8 +302,16 @@ def create_service(body, token):
     owner_id=workspace_owner_for_write(token)
     if owner_id:
         service_payload['user_id']=owner_id
-    rows = supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,created_at',
-                token, 'POST', service_payload, {'Prefer':'return=representation'})
+    try:
+        rows = supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,cancellation_cutoff_minutes,reschedule_cutoff_minutes,is_active,created_at',
+                    token, 'POST', service_payload, {'Prefer':'return=representation'})
+    except RuntimeError as error:
+        if not _missing_booking_v5_service_columns(error):
+            raise
+        service_payload.pop('cancellation_cutoff_minutes',None)
+        service_payload.pop('reschedule_cutoff_minutes',None)
+        rows = supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,created_at',
+                    token, 'POST', service_payload, {'Prefer':'return=representation'})
     if not rows:
         raise RuntimeError('Supabase did not return the new service.')
     return rows[0]
