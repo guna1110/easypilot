@@ -204,7 +204,16 @@ as $$
     'cancelled', count(*) filter (where status='cancelled'),
     'completed', count(*) filter (where status='completed'),
     'paid_count', count(*) filter (where payment_status='paid'),
-    'paid_revenue', coalesce(sum(price_total) filter (where payment_status='paid'),0)
+    'paid_revenue_by_currency', coalesce((
+      select jsonb_object_agg(revenue.currency, revenue.amount)
+      from (
+        select s.currency, sum(b.price_total) as amount
+        from public.ep_bookings b
+        join public.ep_services s on s.id=b.service_id and s.user_id=b.user_id
+        where b.user_id=(select auth.uid()) and b.payment_status='paid'
+        group by s.currency
+      ) revenue
+    ), '{}'::jsonb)
   )
   from public.ep_bookings
   where user_id = (select auth.uid());
