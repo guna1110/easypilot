@@ -1,38 +1,88 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>EasyPilot — Customer Workspace</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
-:root{--bg:#f6f7fb;--panel:#fff;--text:#172033;--muted:#6b7280;--line:#e5e7ef;--accent:#5b4cff;--accent2:#eceaff;--dark:#11162a;--ok:#0a8f68;--warn:#b86b00;--danger:#b42318}*{box-sizing:border-box}body{margin:0;font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--text)}button,input,textarea,select{font:inherit}.app{display:flex;min-height:100vh}.side{position:fixed;inset:0 auto 0 0;width:245px;background:var(--dark);color:#fff;padding:20px 14px}.brand{font-size:24px;font-weight:900;margin:0 10px}.brand span{color:#9b92ff}.tag{font-size:11px;color:#9fa7ba;margin:5px 10px 22px}.nav button{display:block;width:100%;border:0;background:transparent;color:#bcc4d8;text-align:left;padding:11px 12px;border-radius:10px;margin:3px 0;cursor:pointer}.nav button:hover,.nav button.active{background:#202746;color:#fff}.profile{position:absolute;left:14px;right:14px;bottom:16px;background:#191f37;border:1px solid #2a3355;padding:12px;border-radius:12px}.main{margin-left:245px;width:calc(100% - 245px);padding:28px;max-width:1440px}.view{display:none}.view.active{display:block}.top{display:flex;align-items:end;justify-content:space-between;gap:18px;margin-bottom:18px}.top h1{margin:0 0 4px;font-size:29px}.sub{font-size:14px;color:var(--muted)}.grid{display:grid;gap:16px}.g4{grid-template-columns:repeat(4,1fr)}.g2{grid-template-columns:repeat(2,1fr)}.card{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:18px;box-shadow:0 7px 24px rgba(17,22,42,.04)}.hero{background:linear-gradient(135deg,#131a33,#32296e);color:#fff;border-radius:18px;padding:24px}.hero h2{margin:0 0 6px;font-size:24px}.hero p{margin:0;color:#cfd3e2;line-height:1.55}.btn{border:0;border-radius:10px;background:var(--accent);color:#fff;padding:10px 14px;font-weight:800;cursor:pointer}.btn.secondary{background:#eef0f6;color:#293149}.btn.danger{background:#fee4e2;color:#9f241b}.btn:disabled{opacity:.45;cursor:not-allowed}.stat .num{font-size:30px;font-weight:900}.stat .lbl{font-size:12px;color:var(--muted);margin-top:3px}.pill{display:inline-block;padding:4px 8px;border-radius:999px;font-size:11px;font-weight:800}.pill.ok{background:#e8f8f1;color:#087454}.pill.warn{background:#fff3df;color:#9a5a00}.pill.neutral{background:#eef0f6;color:#4c556d}.label{font-size:12px;color:var(--muted);font-weight:800;margin-bottom:7px}.drop{border:2px dashed var(--line);padding:24px;text-align:center;border-radius:12px;background:#fbfbfe;transition:.15s}.drop.drag{border-color:var(--accent);background:var(--accent2)}textarea,input,select{width:100%;border:1px solid var(--line);border-radius:10px;padding:11px;background:#fff;color:var(--text)}textarea{min-height:145px;resize:vertical}.row{display:flex;align-items:center;justify-content:space-between;gap:12px}.section{margin-top:15px}.fieldrow{display:flex;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid var(--line);font-size:13px}.task{padding:11px 0;border-bottom:1px solid var(--line);font-size:13px}.small{font-size:12px;color:var(--muted)}.muted{color:var(--muted)}.status{font-size:13px;color:var(--muted);margin-top:9px}.template{cursor:pointer}.template:hover{border-color:#bdb7ff;transform:translateY(-1px)}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px;border-bottom:1px solid var(--line);font-size:12px}.empty{text-align:center;padding:30px;color:var(--muted)}.toast{position:fixed;right:22px;bottom:22px;background:var(--dark);color:#fff;padding:11px 14px;border-radius:10px;display:none;z-index:50}.modal{position:fixed;inset:0;background:rgba(9,12,24,.58);display:none;align-items:center;justify-content:center;padding:20px;z-index:100}.modal.show{display:flex}.modal .box{background:#fff;width:min(430px,100%);padding:22px;border-radius:16px;box-shadow:0 20px 60px rgba(0,0,0,.25)}.box h2{margin:0 0 6px}.notice{padding:11px 12px;border-radius:10px;background:#f7f7fb;border:1px solid var(--line);font-size:12px;color:var(--muted);line-height:1.5}.check{padding:7px 0;font-size:13px}.check b{color:var(--ok)}.code{background:#f2f4f7;border-radius:8px;padding:9px;font-family:ui-monospace,monospace;font-size:12px;overflow:auto}.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:950px){.side{position:static;width:100%;height:auto}.app{display:block}.main{margin:0;width:100%;padding:18px}.profile{position:static;margin-top:16px}.g4,.g2{grid-template-columns:1fr 1fr}}@media(max-width:650px){.g4,.g2,.two{grid-template-columns:1fr}.top{align-items:flex-start;flex-direction:column}}
+:root{--bg:#f6f7fb;--panel:#fff;--text:#172033;--muted:#6b7280;--line:#e5e7ef;--accent:#5b4cff;--accent2:#eceaff;--dark:#11162a;--ok:#0a8f68;--warn:#b86b00;--danger:#b42318}*{box-sizing:border-box}body{margin:0;font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--text)}button,input,textarea,select{font:inherit}.app{display:flex;min-height:100vh}.side{position:fixed;inset:0 auto 0 0;width:245px;background:var(--dark);color:#fff;padding:20px 14px}.brand{font-size:24px;font-weight:900;margin:0 10px}.brand span{color:#9b92ff}.tag{font-size:11px;color:#9fa7ba;margin:5px 10px 22px}.nav button{display:block;width:100%;border:0;background:transparent;color:#bcc4d8;text-align:left;padding:11px 12px;border-radius:10px;margin:3px 0;cursor:pointer}.nav button:hover,.nav button.active{background:#202746;color:#fff}.profile{position:absolute;left:14px;right:14px;bottom:16px;background:#191f37;border:1px solid #2a3355;padding:12px;border-radius:12px}.main{margin-left:245px;width:calc(100% - 245px);padding:28px;max-width:1440px}.view{display:none}.view.active{display:block}.top{display:flex;align-items:end;justify-content:space-between;gap:18px;margin-bottom:18px}.top h1{margin:0 0 4px;font-size:29px}.sub{font-size:14px;color:var(--muted)}.grid{display:grid;gap:16px}.g4{grid-template-columns:repeat(4,1fr)}.g2{grid-template-columns:repeat(2,1fr)}.card{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:18px;box-shadow:0 7px 24px rgba(17,22,42,.04)}.hero{background:linear-gradient(135deg,#131a33,#32296e);color:#fff;border-radius:18px;padding:24px}.hero h2{margin:0 0 6px;font-size:24px}.hero p{margin:0;color:#cfd3e2;line-height:1.55}.btn{border:0;border-radius:10px;background:var(--accent);color:#fff;padding:10px 14px;font-weight:800;cursor:pointer}.btn.secondary{background:#eef0f6;color:#293149}.btn.danger{background:#fee4e2;color:#9f241b}.btn:disabled{opacity:.45;cursor:not-allowed}.stat .num{font-size:30px;font-weight:900}.stat .lbl{font-size:12px;color:var(--muted);margin-top:3px}.pill{display:inline-block;padding:4px 8px;border-radius:999px;font-size:11px;font-weight:800}.pill.ok{background:#e8f8f1;color:#087454}.pill.warn{background:#fff3df;color:#9a5a00}.pill.neutral{background:#eef0f6;color:#4c556d}.label{font-size:12px;color:var(--muted);font-weight:800;margin-bottom:7px}.drop{border:2px dashed var(--line);padding:24px;text-align:center;border-radius:12px;background:#fbfbfe;transition:.15s}.drop.drag{border-color:var(--accent);background:var(--accent2)}textarea,input,select{width:100%;border:1px solid var(--line);border-radius:10px;padding:11px;background:#fff;color:var(--text)}textarea{min-height:145px;resize:vertical}.row{display:flex;align-items:center;justify-content:space-between;gap:12px}.section{margin-top:15px}.fieldrow{display:flex;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid var(--line);font-size:13px}.task{padding:11px 0;border-bottom:1px solid var(--line);font-size:13px}.small{font-size:12px;color:var(--muted)}.muted{color:var(--muted)}.status{font-size:13px;color:var(--muted);margin-top:9px}.template{cursor:pointer}.template:hover{border-color:#bdb7ff;transform:translateY(-1px)}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px;border-bottom:1px solid var(--line);font-size:12px}.empty{text-align:center;padding:30px;color:var(--muted)}.toast{position:fixed;right:22px;bottom:22px;background:var(--dark);color:#fff;padding:11px 14px;border-radius:10px;display:none;z-index:50}.modal{position:fixed;inset:0;background:rgba(9,12,24,.58);display:none;align-items:center;justify-content:center;padding:20px;z-index:100}.modal.show{display:flex}.modal .box{background:#fff;width:min(430px,100%);padding:22px;border-radius:16px;box-shadow:0 20px 60px rgba(0,0,0,.25)}.box h2{margin:0 0 6px}.notice{padding:11px 12px;border-radius:10px;background:#f7f7fb;border:1px solid var(--line);font-size:12px;color:var(--muted);line-height:1.5}.check{padding:7px 0;font-size:13px}.check b{color:var(--ok)}.code{background:#f2f4f7;border-radius:8px;padding:9px;font-family:ui-monospace,monospace;font-size:12px;overflow:auto}.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.booking-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.booking-actions .btn{padding:6px 9px;font-size:11px}.booking-item{border:1px solid var(--line);border-radius:12px;padding:13px;margin-top:10px}.booking-meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:7px}.public-mode .side{display:none}.public-mode .main{margin:30px auto;width:min(100% - 24px,850px);max-width:850px;padding:12px}.public-shell{background:#fff;border:1px solid var(--line);border-radius:18px;padding:24px;box-shadow:0 12px 36px rgba(17,22,42,.07)}.public-head{padding:25px;border-radius:14px;background:linear-gradient(135deg,#131a33,#32296e);color:#fff;margin-bottom:18px}.public-head p{color:#e1e2f0}.public-status{padding:12px;border-radius:10px;background:#f4f3ff;margin-top:12px;font-size:13px}.booking-meta span{font-size:12px;color:var(--muted)}@media(max-width:950px){.side{position:static;width:100%;height:auto}.app{display:block}.main{margin:0;width:100%;padding:18px}.profile{position:static;margin-top:16px}.g4,.g2{grid-template-columns:1fr 1fr}}@media(max-width:650px){.g4,.g2,.two{grid-template-columns:1fr}.top{align-items:flex-start;flex-direction:column}}
 </style></head><body>
-<div class="app"><aside class="side"><div class="brand">Easy<span>Pilot</span></div><div class="tag">AI workflow automation for operations teams</div><nav class="nav"><button class="active" data-view="dashboard">Dashboard</button><button data-view="run">Run Workflow</button><button data-view="templates">Templates</button><button data-view="records">Records</button><button data-view="tasks">Tasks</button><button data-view="history">History</button><button data-view="settings">Workspace</button></nav><div class="profile"><div id="profileState" class="small">Local workspace</div><button id="authBtn" class="btn secondary" style="width:100%;margin-top:8px" onclick="openAuth()">Sign in / Cloud</button></div></aside><main class="main">
+<div class="app"><aside class="side"><div class="brand">Easy<span>Pilot</span></div><div class="tag">AI workflow automation for operations teams</div><nav class="nav"><button class="active" data-view="dashboard">Dashboard</button><button data-view="run">Run Workflow</button><button data-view="templates">Templates</button><button data-view="records">Records</button><button data-view="tasks">Tasks</button><button data-view="history">History</button><button data-view="bookings">Bookings</button><button data-view="settings">Workspace</button></nav><div class="profile"><div id="profileState" class="small">Local workspace</div><button id="authBtn" class="btn secondary" style="width:100%;margin-top:8px" onclick="openAuth()">Sign in / Cloud</button></div></aside><main class="main">
 <section id="dashboard" class="view active"><div class="top"><div><h1>Command Center</h1><div class="sub">Move repetitive work from inboxes and documents into controlled AI workflows.</div></div><button class="btn" onclick="show('run')">Run a workflow</button></div><div class="hero"><h2>Document → AI → Action</h2><p>EasyPilot extracts what matters, flags uncertainty, creates actions, and pauses for human approval before anything is finalized.</p></div><div class="grid g4" style="margin-top:16px"><div class="card stat"><div class="num" id="runCount">0</div><div class="lbl">Approved workflows</div></div><div class="card stat"><div class="num" id="taskCount">0</div><div class="lbl">Tasks created</div></div><div class="card stat"><div class="num" id="openTaskCount">0</div><div class="lbl">Open tasks</div></div><div class="card stat"><div class="num" id="avgConfidence">—</div><div class="lbl">Average confidence</div></div></div><div class="grid g2" style="margin-top:16px"><div class="card"><div class="row"><h3 style="margin:0">Best first workflow</h3><span class="pill ok">Finance</span></div><p class="muted">Automate invoice intake: extract fields, flag exceptions, and create review tasks.</p><button class="btn" onclick="startTemplate('invoice_intake')">Try Invoice Intake</button></div><div class="card"><h3 style="margin:0 0 6px">Revenue focus</h3><p class="muted">Sell a measurable outcome: fewer manual touches, faster processing, and a clear human review checkpoint.</p><div class="notice">Target: one paid pilot before adding more integrations.</div></div></div></section>
 <section id="run" class="view"><div class="top"><div><h1>Run Workflow</h1><div class="sub">Choose a template and process a real document or test input.</div></div></div><div class="card"><div class="two"><div><div class="label">Workflow</div><select id="templateSelect"></select></div><div><div class="label">Input</div><div class="small">PDF, DOCX, TXT, MD, CSV or JSON · max 8 MB</div></div></div><div class="section"><div id="drop" class="drop"><b>Drop a document here</b><div class="small" style="margin:7px 0">or choose a file</div><input id="fileInput" type="file" accept=".pdf,.docx,.txt,.md,.csv,.json"></div></div><div class="section"><div class="label">Or test with structured text</div><textarea id="aiInput" placeholder="Describe the incoming business request…"></textarea></div><div class="section"><button class="btn secondary" onclick="loadDemo()">Load demo</button><button class="btn" style="margin-left:8px" onclick="runWorkflow()">Run EasyPilot AI</button><div id="status" class="status"></div></div></div><div id="result" class="card" style="display:none;margin-top:16px"><div class="row"><h3 style="margin:0">AI analysis</h3><span id="confidence" class="pill neutral">—</span></div><div class="section"><div class="label">Summary</div><div id="summary"></div></div><div class="grid g2 section"><div><div class="label">Category</div><div id="category" class="pill neutral">—</div></div><div><div class="label">Customer</div><div id="customer">—</div></div></div><div class="section"><div class="label">Extracted fields</div><div id="fields"></div></div><div class="grid g2 section"><div><div class="label">Missing information</div><div id="missing"></div></div><div><div class="label">Risk flags</div><div id="risks"></div></div></div><div class="section"><div class="label">Recommended actions</div><div id="actions"></div></div><div class="section"><div class="label">Tasks</div><div id="tasksBox"></div></div><div class="notice section" id="review">Human review required before action.</div><div class="section"><button id="approveBtn" class="btn" onclick="approveRun()" disabled>Approve & Create Tasks</button></div></div></section>
 <section id="templates" class="view"><div class="top"><div><h1>Templates</h1><div class="sub">Reusable workflows for the first customer pilots.</div></div></div><div id="templateGrid" class="grid g2"></div></section>
 <section id="records" class="view"><div class="top"><div><h1>Records</h1><div class="sub">Structured records created from approved workflows.</div></div></div><div id="recordsBox"></div></section>
 <section id="tasks" class="view"><div class="top"><div><h1>Tasks</h1><div class="sub">Work generated by approved EasyPilot runs.</div></div></div><div id="taskList" class="card"></div></section>
 <section id="history" class="view"><div class="top"><div><h1>History</h1><div class="sub">Approved workflow runs for this workspace.</div></div></div><div class="card"><table><thead><tr><th>Time</th><th>File</th><th>Customer</th><th>Category</th><th>Confidence</th><th>Status</th></tr></thead><tbody id="historyBody"></tbody></table></div></section>
+<section id="publicBookingPage" class="view">
+<div class="public-shell">
+<div class="public-head"><div class="brand" style="margin:0;color:white">Easy<span>Pilot</span></div><h1 id="publicServiceName">Booking</h1><p id="publicServiceDescription">Book a time with this business.</p></div>
+<div id="publicMessage" class="notice" style="display:none"></div>
+<div id="publicBookingForm">
+<div class="grid g2">
+<div><div class="label">Your name</div><input id="publicCustomerName" maxlength="160" placeholder="Full name"></div>
+<div><div class="label">Email address</div><input id="publicCustomerEmail" type="email" maxlength="254" required placeholder="you@example.com"></div>
+<div><div class="label">Phone (optional)</div><input id="publicCustomerPhone" maxlength="40" placeholder="+91..."></div>
+<div><div class="label">Quantity / party size</div><input id="publicQuantity" type="number" min="1" value="1"></div>
+<div><div class="label">Date and start time</div><input id="publicStart" type="datetime-local"></div>
+<div><div class="label">Duration</div><input id="publicDuration" disabled></div>
+</div>
+<div class="section"><div class="label">Notes (optional)</div><textarea id="publicNotes" maxlength="2000" placeholder="Any requests for the business"></textarea></div>
+<div class="row section"><div><div class="small">Estimated total</div><strong id="publicTotal">—</strong></div><button class="btn" id="publicSubmit" onclick="submitPublicBooking()">Request booking</button></div>
+<div class="small section">Your request is pending until the business confirms it. Payments, when enabled, are handled securely by Stripe Checkout. Do not submit sensitive personal or medical information here.</div>
+</div>
+<div id="publicConfirmation" class="public-status" style="display:none"></div>
+</div></section>
+<section id="bookings" class="view">
+<div class="top"><div><h1>Universal Bookings</h1><div class="sub">Manage appointments, reservations, events, rentals and consultations from one workspace.</div></div><button class="btn secondary" onclick="loadBookings()">Refresh bookings</button></div>
+<div id="bookingAuthNotice" class="notice">Sign in to your EasyPilot cloud workspace to manage bookings. Your booking records are private to your workspace.</div>
+<div class="grid g4 section" id="bookingAnalytics">
+<div class="card stat"><div class="num" id="bookingMetricTotal">—</div><div class="lbl">Total bookings</div></div>
+<div class="card stat"><div class="num" id="bookingMetricUpcoming">—</div><div class="lbl">Upcoming</div></div>
+<div class="card stat"><div class="num" id="bookingMetricPending">—</div><div class="lbl">Awaiting action</div></div>
+<div class="card stat"><div class="num" id="bookingMetricRevenue">—</div><div class="lbl">Paid revenue</div></div>
+</div>
+<div class="notice section" id="bookingIntegrationStatus">Email and online payments are optional integrations. Configure them on the hosting service to activate them.</div>
+<div class="grid g2 section">
+<div class="card"><h3 style="margin-top:0">1. Add a bookable service or resource</h3>
+<div class="label">Name</div><input id="serviceName" maxlength="120" placeholder="e.g. Consultation, Room 101, Table A, Rental Car 2">
+<div class="two section"><div><div class="label">Booking type</div><select id="serviceType"><option value="appointment">Appointment</option><option value="reservation">Reservation</option><option value="event">Event</option><option value="rental">Rental</option><option value="consultation">Consultation</option><option value="other">Other</option></select></div><div><div class="label">Default duration (minutes)</div><input id="serviceDuration" type="number" min="1" max="43200" value="60"></div></div>
+<div class="two section"><div><div class="label">Price per unit</div><input id="servicePrice" type="number" min="0" step="0.01" value="0"></div><div><div class="label">Currency</div><input id="serviceCurrency" maxlength="3" value="INR"></div></div>
+<div class="two section"><div><div class="label">Capacity per time range</div><input id="serviceCapacity" type="number" min="1" max="100000" value="1"></div><div><div class="label">Description (optional)</div><input id="serviceDescription" maxlength="1000" placeholder="Short description"></div></div>
+<div class="check"><label><input id="servicePublicEnabled" type="checkbox" style="width:auto;margin-right:7px"> Enable public customer booking page</label></div><div class="section"><button class="btn" onclick="saveService()">Save service / resource</button></div>
+</div>
+<div class="card"><h3 style="margin-top:0">2. Create a booking</h3>
+<div class="label">Service or resource</div><select id="bookingService"><option value="">Add a service first</option></select>
+<div class="section"><div class="label">Customer name</div><input id="bookingCustomer" maxlength="160" placeholder="Customer name"></div>
+<div class="two section"><div><div class="label">Email (optional)</div><input id="bookingEmail" type="email" maxlength="254" placeholder="name@example.com"></div><div><div class="label">Phone (optional)</div><input id="bookingPhone" maxlength="40" placeholder="+91..."></div></div>
+<div class="two section"><div><div class="label">Starts</div><input id="bookingStart" type="datetime-local"></div><div><div class="label">Ends</div><input id="bookingEnd" type="datetime-local"></div></div>
+<div class="two section"><div><div class="label">Quantity / party size</div><input id="bookingQuantity" type="number" min="1" value="1"></div><div><div class="label">Notes (optional)</div><input id="bookingNotes" maxlength="2000" placeholder="Special requests or reference"></div></div>
+<div class="section"><button class="btn" onclick="saveBooking()">Create booking</button><div id="bookingFormStatus" class="status"></div></div>
+</div>
+</div>
+<div class="grid g2 section"><div class="card"><div class="row"><h3 style="margin:0">Your services and resources</h3><span id="serviceCount" class="pill neutral">0</span></div><div id="serviceList" class="section"><div class="empty">Sign in to load services.</div></div></div>
+<div class="card"><div class="row"><h3 style="margin:0">Bookings</h3><span id="bookingCount" class="pill neutral">0</span></div><div id="bookingList" class="section"><div class="empty">Sign in to load bookings.</div></div></div></div>
+<div class="notice section">V1 is a workspace booking manager: a signed-in business user creates services/resources and records customer bookings. Capacity is checked atomically in Supabase to prevent overbooking. Public self-service booking links, payments and reminder delivery are not included yet.</div>
+</section>
 <section id="settings" class="view"><div class="top"><div><h1>Workspace</h1><div class="sub">Connect this prototype to a real customer workspace.</div></div></div><div class="grid g2"><div class="card"><h3 style="margin-top:0">Connection status</h3><div id="health" class="muted">Checking…</div><div class="section"><div class="check"><b>✓</b> Real Gemini AI</div><div class="check"><b>✓</b> PDF / DOCX / text extraction</div><div class="check"><b>✓</b> Human approval gate</div><div class="check"><b>✓</b> Local workflow history</div><div class="check" id="cloudCheck">○ Cloud account not connected yet</div></div><div class="section"><button class="btn" onclick="openAuth()">Sign in / Create workspace</button><button id="signOutBtn" class="btn danger" style="display:none;margin-left:8px" onclick="signOut()">Sign out</button></div></div><div class="card"><h3 style="margin-top:0">Enable cloud mode</h3><p class="muted">Create a Supabase project, run the included SQL schema, then paste your project URL and publishable key into the two text files below.</p><div class="code">supabase_url.txt<br>supabase_publishable_key.txt</div><p class="small" style="margin-top:12px">Use only the publishable key here. Never place a Supabase service-role key in the browser.</p><div class="notice">When configured, EasyPilot uses the signed-in user's token and database row-level security to isolate workspace records.</div></div></div></section>
 </main></div><div id="toast" class="toast"></div>
 <div id="authModal" class="modal"><div class="box"><div class="row"><div><h2>EasyPilot Workspace</h2><div class="small">Create an account or sign in.</div></div><button class="btn secondary" onclick="closeAuth()">Close</button></div><div class="section"><div class="label">Email</div><input id="authEmail" type="email" placeholder="you@company.com"></div><div class="section"><div class="label">Password</div><input id="authPassword" type="password" placeholder="At least 6 characters"></div><div id="authMsg" class="notice section" style="display:none"></div><div class="section"><button class="btn" onclick="signIn()">Sign in</button><button class="btn secondary" style="margin-left:8px" onclick="signUp()">Create account</button></div><div class="small section">Cloud auth uses Supabase email/password authentication.</div></div></div>
 <script>
-let current=null, supabaseClient=null, cloudConfigured=false, session=null;
+let current=null, supabaseClient=null, cloudConfigured=false, session=null, appConfig={};
 const $=id=>document.getElementById(id);
 const templatesData={invoice_intake:'Customer: ABC Manufacturing\nRequest: Automate invoice processing.\nCurrent process: Staff manually read invoices and enter invoice number, date, vendor, total amount and due date into Excel.\nVolume: 500 invoices per month.\nProblem: Data entry takes staff time and causes errors.\nDesired outcome: Extract invoice fields automatically, flag uncertain values, create a review task, and prepare approved data for the finance system.',customer_request:'Customer: Example Co\nRequest: We receive customer service requests by email and manually assign them.\nProblem: Requests are slow to triage and sometimes routed to the wrong team.\nDesired outcome: Classify requests, extract key information, and create the right follow-up tasks.',contract_intake:'Parties: Example Supplier and Example Co\nEffective date: 2026-01-01\nRenewal: Annual\nRequest: Review this contract intake and identify key dates, obligations, missing information and human-review items.',candidate_intake:'Candidate: Ananya Rao\nRole: Data Analyst\nExperience: 2 years\nSkills: Python, SQL, Excel, Tableau\nLocation: Chennai\nRequest: Create a recruiting intake record and follow-up tasks.'};
 function safe(v){return String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
 function toast(t){const x=$('toast');x.textContent=t;x.style.display='block';setTimeout(()=>x.style.display='none',2800)}
-function show(id){document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));$(id).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===id));if(id==='history')loadHistory();if(id==='tasks')loadTasks();if(id==='records')loadRecords();if(id==='dashboard')refreshStats();scrollTo(0,0)}
+function show(id){document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));$(id).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===id));if(id==='history')loadHistory();if(id==='tasks')loadTasks();if(id==='records')loadRecords();if(id==='bookings')loadBookings();if(id==='dashboard')refreshStats();scrollTo(0,0)}
 document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>show(b.dataset.view));
 function openAuth(){if(!cloudConfigured){show('settings');toast('Configure Supabase first using the two setup files.');return}$('authModal').classList.add('show')}
 function closeAuth(){$('authModal').classList.remove('show')}
 function authHeaders(){return session?.access_token?{'Authorization':'Bearer '+session.access_token}:{} }
 async function api(url,opt={}){opt.headers={...(opt.headers||{}),...authHeaders()};const r=await fetch(url,opt);let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.error||'Request failed');return d}
-async function initCloud(){try{const c=await fetch('/api/config').then(r=>r.json());cloudConfigured=Boolean(c.supabase_configured && window.supabase);if(cloudConfigured){supabaseClient=window.supabase.createClient(c.supabase_url,c.supabase_publishable_key);const s=await supabaseClient.auth.getSession();session=s.data.session;supabaseClient.auth.onAuthStateChange((_e,s)=>{session=s;refreshProfile();refreshAll()})}refreshProfile();return c}catch(e){return {error:e.message}}}
+async function initCloud(){try{const c=await fetch('/api/config').then(r=>r.json());appConfig=c;cloudConfigured=Boolean(c.supabase_configured && window.supabase);renderBookingIntegrations(c);if(cloudConfigured){supabaseClient=window.supabase.createClient(c.supabase_url,c.supabase_publishable_key);const s=await supabaseClient.auth.getSession();session=s.data.session;supabaseClient.auth.onAuthStateChange((_e,s)=>{session=s;refreshProfile();refreshAll()})}refreshProfile();return c}catch(e){return {error:e.message}}}
 function refreshProfile(){if(session){$('profileState').textContent=session.user.email;$('authBtn').textContent='Account';$('signOutBtn').style.display='inline-block';$('cloudCheck').innerHTML='<b>✓</b> Cloud workspace connected'}else{$('profileState').textContent=cloudConfigured?'Not signed in':'Local workspace';$('authBtn').textContent=cloudConfigured?'Sign in / Cloud':'Cloud setup';$('signOutBtn').style.display='none';$('cloudCheck').innerHTML=cloudConfigured?'○ Cloud configured · sign in to use workspace':'○ Cloud account not connected yet'}}
 async function signUp(){if(!supabaseClient)return;const email=$('authEmail').value.trim(),password=$('authPassword').value;if(!email||password.length<6){showAuthMsg('Enter an email and a password with at least 6 characters.');return}const {data,error}=await supabaseClient.auth.signUp({email,password});if(error){showAuthMsg(error.message);return}showAuthMsg(data.session?'Account created and signed in.':'Account created. Check your email if confirmation is enabled.');if(data.session)closeAuth()}
 async function signIn(){if(!supabaseClient)return;const email=$('authEmail').value.trim(),password=$('authPassword').value;const {data,error}=await supabaseClient.auth.signInWithPassword({email,password});if(error){showAuthMsg(error.message);return}session=data.session;closeAuth();refreshProfile();refreshAll();toast('Signed in to your workspace.')}
 async function signOut(){if(supabaseClient)await supabaseClient.auth.signOut();session=null;refreshProfile();refreshAll();toast('Signed out.')}
 function showAuthMsg(t){$('authMsg').style.display='block';$('authMsg').textContent=t}
-async function refreshAll(){await refreshStats();await loadHistory();await loadTasks();await loadRecords()}
-async function init(){try{const d=await api('/api/templates');$('templateGrid').innerHTML=d.templates.map(t=>`<div class="card template" onclick="startTemplate('${safe(t.id)}')"><div class="row"><h3 style="margin:0">${safe(t.name)}</h3><span class="pill ok">${safe(t.vertical)}</span></div><p class="muted">${safe(t.description)}</p><div class="small">Fields: ${safe(t.fields.join(', '))}</div></div>`).join('');$('templateSelect').innerHTML=d.templates.map(t=>`<option value="${safe(t.id)}">${safe(t.name)}</option>`).join('');startTemplate('invoice_intake');await initCloud();await refreshAll();const h=await api('/api/health');renderHealth(h)}catch(e){$('health').textContent=e.message}}
+async function refreshAll(){await refreshStats();await loadHistory();await loadTasks();await loadRecords();await loadBookings()}
+async function init(){try{const d=await api('/api/templates');$('templateGrid').innerHTML=d.templates.map(t=>`<div class="card template" onclick="startTemplate('${safe(t.id)}')"><div class="row"><h3 style="margin:0">${safe(t.name)}</h3><span class="pill ok">${safe(t.vertical)}</span></div><p class="muted">${safe(t.description)}</p><div class="small">Fields: ${safe(t.fields.join(', '))}</div></div>`).join('');$('templateSelect').innerHTML=d.templates.map(t=>`<option value="${safe(t.id)}">${safe(t.name)}</option>`).join('');await initCloud();const publicToken=new URLSearchParams(location.search).get('book');if(publicToken){await showPublicBooking(publicToken);return}startTemplate('invoice_intake');await refreshAll();const h=await api('/api/health');renderHealth(h)}catch(e){$('health').textContent=e.message}}
 function renderHealth(h){$('health').innerHTML=`Gemini: <b>${h.gemini?'configured':'missing'}</b><br>Model: <b>${safe(h.model)}</b><br>Mode: <b>${h.cloud?'Cloud workspace':'Local workspace'}</b><br>Saved runs visible: <b>${h.runs}</b>`}
 function startTemplate(id){show('run');$('templateSelect').value=id;loadDemo()}
 function loadDemo(){const id=$('templateSelect').value;$('aiInput').value=templatesData[id]||'';toast('Demo input loaded.')}
@@ -46,5 +96,173 @@ async function toggleTask(id){try{await api('/api/tasks/toggle',{method:'POST',h
 async function loadRecords(){try{const d=await api('/api/runs');$('recordsBox').innerHTML=d.runs.length?d.runs.map(x=>`<div class="card" style="margin-bottom:12px"><div class="row"><b>${safe(x.customer||'Unnamed')}</b><span class="pill ok">${safe(x.category||'Record')}</span></div><div class="small" style="margin-top:8px">${safe(x.filename||x.file)} · ${Math.round(Number(x.confidence||0)*100)}%</div><div class="section muted">${safe(x.summary||'')}</div></div>`).join(''):'<div class="card empty">No records yet.</div>'}catch(e){$('recordsBox').textContent=e.message}}
 async function refreshStats(){try{const [r,t]=await Promise.all([api('/api/runs'),api('/api/tasks')]);$('runCount').textContent=r.runs.length;$('taskCount').textContent=t.tasks.length;$('openTaskCount').textContent=t.tasks.filter(x=>!x.done).length;const cs=r.runs.map(x=>Number(x.confidence)).filter(Number.isFinite);$('avgConfidence').textContent=cs.length?Math.round(cs.reduce((a,b)=>a+b,0)/cs.length*100)+'%':'—'}catch(e){}}
 const drop=$('drop');drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('drag')});drop.addEventListener('dragleave',()=>drop.classList.remove('drag'));drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('drag');const f=e.dataTransfer.files[0];if(f){const dt=new DataTransfer();dt.items.add(f);$('fileInput').files=dt.files;$('status').textContent=f.name+' ready.'}});$('fileInput').addEventListener('change',()=>{const f=$('fileInput').files[0];if(f)$('status').textContent=f.name+' ready.'});
+
+function bookingAuthRequired(){
+  if(!cloudConfigured){show('settings');toast('Configure Supabase before managing bookings.');return false}
+  if(!session){openAuth();toast('Sign in to your workspace first.');return false}
+  return true
+}
+function localDateTimeValue(date){
+  const pad=n=>String(n).padStart(2,'0');
+  return date.getFullYear()+'-'+pad(date.getMonth()+1)+'-'+pad(date.getDate())+'T'+pad(date.getHours())+':'+pad(date.getMinutes())
+}
+function setDefaultBookingTimes(){
+  const start=new Date();start.setMinutes(0,0,0);start.setHours(start.getHours()+1);
+  const end=new Date(start);end.setHours(end.getHours()+1);
+  $('bookingStart').value=localDateTimeValue(start);$('bookingEnd').value=localDateTimeValue(end)
+}
+function syncBookingEnd(){
+  const service=bookingServices.find(x=>String(x.id)===$('bookingService').value);
+  const start=new Date($('bookingStart').value);
+  if(service&&$('bookingStart').value&&!Number.isNaN(start.getTime())){
+    const end=new Date(start.getTime()+Number(service.duration_minutes||60)*60000);
+    $('bookingEnd').value=localDateTimeValue(end)
+  }
+}
+function money(value,currency){
+  const amount=Number(value||0);
+  try{return new Intl.NumberFormat(undefined,{style:'currency',currency:currency||'INR'}).format(amount)}
+  catch(e){return amount.toFixed(2)+' '+(currency||'INR')}
+}
+let bookingServices=[], bookingItems=[];
+async function loadBookings(){
+  if(!cloudConfigured||!session){
+    $('bookingAuthNotice').textContent=cloudConfigured?'Sign in to your EasyPilot workspace to view and manage its bookings.':'Connect Supabase and sign in to use cloud bookings.';
+    $('bookingService').innerHTML='<option value="">Sign in to load services</option>';
+    $('serviceList').innerHTML='<div class="empty">Sign in to load services.</div>';
+    $('bookingList').innerHTML='<div class="empty">Sign in to load bookings.</div>';
+    $('serviceCount').textContent='0';$('bookingCount').textContent='0';return
+  }
+  $('bookingAuthNotice').textContent='Connected workspace. Services and bookings below are protected by Supabase row-level security.';
+  try{
+    const results=await Promise.all([api('/api/services'),api('/api/bookings'),api('/api/booking/analytics')]);
+    bookingServices=results[0].services||[];bookingItems=results[1].bookings||[];renderBookingAnalytics(results[2].analytics||{});
+    $('bookingService').innerHTML=bookingServices.length?bookingServices.filter(s=>s.is_active).map(s=>'<option value="'+safe(s.id)+'">'+safe(s.name)+' · '+safe(s.booking_type)+'</option>').join(''):'<option value="">Add a service or resource first</option>';
+    $('serviceCount').textContent=bookingServices.length;$('bookingCount').textContent=bookingItems.length;
+    $('serviceList').innerHTML=bookingServices.length?bookingServices.map(s=>'<div class="task"><div class="row"><b>'+safe(s.name)+'</b><span class="pill '+(s.is_active?'ok':'neutral')+'">'+(s.is_active?'Active':'Inactive')+'</span></div><div class="small">'+safe(s.booking_type)+' · Capacity '+safe(s.capacity)+' · '+safe(s.duration_minutes)+' min · '+money(s.price,s.currency)+'</div><div class="small">'+safe(s.description||'')+'</div><div class="booking-actions"><button class="btn secondary" onclick="toggleServicePublic('+Number(s.id)+','+(!s.public_booking_enabled)+')">'+(s.public_booking_enabled?'Disable public page':'Enable public page')+'</button>'+(s.public_booking_enabled?'<button class="btn secondary" onclick="copyBookingLink(\''+safe(s.public_token)+'\')">Copy customer link</button><a class="btn secondary" style="text-decoration:none" href="'+safe(location.origin+'/?book=')+safe(s.public_token)+'" target="_blank" rel="noopener">Preview page</a>':'')+'</div></div>').join(''):'<div class="empty">No services yet. Add one above.</div>';
+    renderBookings();
+    if(bookingServices.length&&$('bookingStart').value)syncBookingEnd()
+  }catch(e){
+    $('bookingAuthNotice').textContent='Booking setup needs attention: '+e.message+' Run booking_schema.sql in Supabase SQL Editor if the booking tables have not been created.';
+    $('serviceList').textContent=e.message;$('bookingList').textContent=e.message
+  }
+}
+function renderBookings(){
+  $('bookingList').innerHTML=bookingItems.length?bookingItems.map(x=>{
+    const svc=x.ep_services||{};const state=String(x.status||'confirmed');
+    const tone=state==='confirmed'||state==='completed'?'ok':state==='pending'?'warn':'neutral';
+    let actions='';
+    if(state==='pending')actions+='<button class="btn secondary" onclick="updateBookingStatus('+Number(x.id)+',\'confirmed\')">Confirm</button> ';
+    if(state==='pending'||state==='confirmed')actions+='<button class="btn secondary" onclick="updateBookingStatus('+Number(x.id)+',\'completed\')">Complete</button> <button class="btn danger" onclick="updateBookingStatus('+Number(x.id)+',\'cancelled\')">Cancel</button>';
+    return '<div class="booking-item"><div class="row"><b>'+safe(svc.name||'Booking')+'</b><span class="pill '+tone+'">'+safe(state)+'</span></div><div>'+safe(x.customer_name)+'</div><div class="booking-meta"><span>'+new Date(x.starts_at).toLocaleString()+' – '+new Date(x.ends_at).toLocaleString()+'</span><span>Qty: '+safe(x.quantity)+'</span><span>'+money(x.price_total,svc.currency||'INR')+'</span></div><div class="small">'+safe(x.customer_email||'')+' '+safe(x.customer_phone||'')+'</div>'+(x.notes?'<div class="small">Notes: '+safe(x.notes)+'</div>':'')+(actions?'<div class="booking-actions">'+actions+'</div>':'')+'</div>'
+  }).join(''):'<div class="empty">No bookings yet. Create your first booking above.</div>'
+}
+async function saveService(){
+  if(!bookingAuthRequired())return;
+  const payload={name:$('serviceName').value.trim(),booking_type:$('serviceType').value,description:$('serviceDescription').value.trim(),duration_minutes:Number($('serviceDuration').value||60),price:Number($('servicePrice').value||0),currency:$('serviceCurrency').value.trim().toUpperCase(),capacity:Number($('serviceCapacity').value||1),public_booking_enabled:$('servicePublicEnabled').checked};
+  try{await api('/api/services',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});$('serviceName').value='';$('serviceDescription').value='';$('servicePublicEnabled').checked=false;toast('Service or resource saved.');await loadBookings()}
+  catch(e){toast(e.message);$('bookingFormStatus').textContent=e.message}
+}
+async function saveBooking(){
+  if(!bookingAuthRequired())return;
+  const startValue=$('bookingStart').value,endValue=$('bookingEnd').value;
+  if(!startValue||!endValue){toast('Choose a start and end date/time.');return}
+  const start=new Date(startValue),end=new Date(endValue);
+  if(Number.isNaN(start.getTime())||Number.isNaN(end.getTime())||end<=start){toast('End time must be after start time.');return}
+  const payload={service_id:Number($('bookingService').value),customer_name:$('bookingCustomer').value.trim(),customer_email:$('bookingEmail').value.trim(),customer_phone:$('bookingPhone').value.trim(),starts_at:start.toISOString(),ends_at:end.toISOString(),quantity:Number($('bookingQuantity').value||1),notes:$('bookingNotes').value.trim()};
+  if(!payload.service_id){toast('Add and select a service or resource first.');return}
+  try{await api('/api/bookings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});$('bookingCustomer').value='';$('bookingEmail').value='';$('bookingPhone').value='';$('bookingNotes').value='';$('bookingQuantity').value='1';$('bookingFormStatus').textContent='Booking created.';toast('Booking created and capacity reserved.');await loadBookings()}
+  catch(e){$('bookingFormStatus').textContent=e.message;toast(e.message)}
+}
+async function updateBookingStatus(id,status){
+  if(!bookingAuthRequired())return;
+  try{await api('/api/bookings/status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({booking_id:id,status})});toast('Booking marked '+status+'.');await loadBookings()}
+  catch(e){toast(e.message)}
+}
+$('bookingStart').addEventListener('change',syncBookingEnd);
+$('bookingService').addEventListener('change',syncBookingEnd);
+setDefaultBookingTimes();
+
+
+function renderBookingIntegrations(c){
+  const labels=[];
+  labels.push('Email: '+(c.email_configured?'configured':'not configured'));
+  labels.push('Online payments: '+(c.stripe_configured?'configured':'not configured'));
+  $('bookingIntegrationStatus').textContent=labels.join(' · ')+'. Email and payment settings are stored on the server, never in the browser.';
+}
+function renderBookingAnalytics(a){
+  $('bookingMetricTotal').textContent=a.total??0;
+  $('bookingMetricUpcoming').textContent=a.upcoming??0;
+  $('bookingMetricPending').textContent=a.pending??0;
+  const revenue=a.paid_revenue_by_currency||{};
+  const parts=Object.entries(revenue).map(([currency,amount])=>money(amount,currency));
+  $('bookingMetricRevenue').textContent=parts.length?parts.join(' · '):money(0,'INR');
+}
+async function toggleServicePublic(id,enabled){
+  if(!bookingAuthRequired())return;
+  try{await api('/api/services/public',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service_id:id,enabled})});toast(enabled?'Public booking page enabled.':'Public booking page disabled.');await loadBookings()}
+  catch(e){toast(e.message)}
+}
+async function copyBookingLink(token){
+  const url=location.origin+'/?book='+encodeURIComponent(token);
+  try{await navigator.clipboard.writeText(url);toast('Customer booking link copied.')}
+  catch(e){prompt('Copy this customer booking link:',url)}
+}
+let publicService=null, publicToken=null;
+function setPublicStartDefault(){
+  const d=new Date();d.setDate(d.getDate()+1);d.setHours(10,0,0,0);
+  $('publicStart').value=localDateTimeValue(d);
+}
+function updatePublicTotal(){
+  if(!publicService)return;
+  const q=Math.max(1,Number($('publicQuantity').value||1));
+  $('publicTotal').textContent=money(Number(publicService.price||0)*q,publicService.currency||'INR');
+}
+function updatePublicEndHint(){
+  if(!publicService)return;
+  const start=new Date($('publicStart').value);
+  $('publicDuration').value=publicService.duration_minutes+' minutes';
+}
+async function showPublicBooking(token){
+  publicToken=token;
+  document.body.classList.add('public-mode');
+  document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+  $('publicBookingPage').classList.add('active');
+  $('publicMessage').style.display='none';$('publicConfirmation').style.display='none';
+  $('publicBookingForm').style.display='block';
+  try{
+    const d=await fetch('/api/public/service?token='+encodeURIComponent(token)).then(async r=>{const x=await r.json();if(!r.ok)throw new Error(x.error||'Booking page unavailable');return x});
+    publicService=d.service;
+    $('publicServiceName').textContent=publicService.name;
+    $('publicServiceDescription').textContent=(publicService.description||publicService.booking_type+' booking')+' · '+publicService.duration_minutes+' minutes';
+    $('publicDuration').value=publicService.duration_minutes+' minutes';
+    $('publicQuantity').max=publicService.capacity;
+    setPublicStartDefault();updatePublicTotal();
+    const payment=new URLSearchParams(location.search).get('payment');
+    if(payment==='success'){$('publicMessage').style.display='block';$('publicMessage').textContent='Payment return received. We are verifying the payment securely; the business will confirm your booking by email.'}
+    else if(payment==='cancel'){$('publicMessage').style.display='block';$('publicMessage').textContent='Checkout was cancelled. Your request may have been released; please submit again to retry.'}
+  }catch(e){
+    $('publicBookingForm').style.display='none';$('publicConfirmation').style.display='block';$('publicConfirmation').textContent=e.message
+  }
+}
+async function submitPublicBooking(){
+  if(!publicService||!publicToken)return;
+  const start=new Date($('publicStart').value);
+  if(!$('publicStart').value||Number.isNaN(start.getTime())){toast('Choose a valid date and time.');return}
+  const end=new Date(start.getTime()+Number(publicService.duration_minutes)*60000);
+  const payload={token:publicToken,customer_name:$('publicCustomerName').value.trim(),customer_email:$('publicCustomerEmail').value.trim(),customer_phone:$('publicCustomerPhone').value.trim(),starts_at:start.toISOString(),ends_at:end.toISOString(),quantity:Number($('publicQuantity').value||1),notes:$('publicNotes').value.trim()};
+  const button=$('publicSubmit');button.disabled=true;button.textContent='Submitting…';
+  try{
+    const response=await fetch('/api/public/bookings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    const result=await response.json();if(!response.ok)throw new Error(result.error||'Could not create booking.');
+    if(result.checkout_url){location.href=result.checkout_url;return}
+    $('publicBookingForm').style.display='none';$('publicConfirmation').style.display='block';
+    $('publicConfirmation').textContent='Request received. Reference #'+result.booking_reference+'. '+result.message+(result.email_sent?' A receipt email has been sent.':'');
+  }catch(e){toast(e.message);$('publicMessage').style.display='block';$('publicMessage').textContent=e.message}
+  finally{button.disabled=false;button.textContent='Request booking'}
+}
+$('publicStart').addEventListener('change',updatePublicEndHint);
+$('publicQuantity').addEventListener('input',updatePublicTotal);
+
 init();
 </script></body></html>

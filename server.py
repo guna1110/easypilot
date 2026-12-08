@@ -1,9 +1,17 @@
 import base64
 import json
+import hashlib
+import hmac
+import math
 import os
 import re
+import smtplib
 import sqlite3
-from datetime import datetime
+import time
+import uuid
+from datetime import datetime, timezone
+from email.message import EmailMessage
+from urllib.parse import parse_qs, urlencode, urlsplit
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
@@ -40,6 +48,18 @@ def read_secret(path):
 API_KEY = read_secret(KEY_FILE)
 SUPABASE_URL = read_secret(SUPA_URL_FILE).rstrip('/')
 SUPABASE_KEY = read_secret(SUPA_KEY_FILE)
+SUPABASE_SERVER_KEY = (os.environ.get('SUPABASE_SECRET_KEY', '') or os.environ.get('SUPABASE_SERVICE_ROLE_KEY', '')).strip()
+PUBLIC_APP_URL = os.environ.get('PUBLIC_APP_URL', '').strip().rstrip('/')
+SMTP_HOST = os.environ.get('SMTP_HOST', '').strip()
+SMTP_PORT = int(os.environ.get('SMTP_PORT', '587'))
+SMTP_USERNAME = os.environ.get('SMTP_USERNAME', '').strip()
+SMTP_PASSWORD = os.environ.get('SMTP_PASSWORD', '').strip()
+EMAIL_FROM = os.environ.get('EMAIL_FROM', SMTP_USERNAME).strip()
+SMTP_USE_TLS = os.environ.get('SMTP_USE_TLS', 'true').lower() not in {'0','false','no'}
+EMAIL_CONFIGURED = bool(SMTP_HOST and EMAIL_FROM and SMTP_USERNAME and SMTP_PASSWORD)
+STRIPE_SECRET_KEY = os.environ.get('STRIPE_SECRET_KEY', '').strip()
+STRIPE_WEBHOOK_SECRET = os.environ.get('STRIPE_WEBHOOK_SECRET', '').strip()
+STRIPE_CONFIGURED = bool(STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET and SUPABASE_SERVER_KEY)
 
 
 def db_conn():
@@ -177,6 +197,350 @@ def approve_cloud(result,filename,token):
     if tasks: supa('ep_tasks',token,'POST',tasks,{'Prefer':'return=minimal'})
     return rid
 
+
+BOOKING_TYPES = {'appointment','reservation','event','rental','consultation','other'}
+BOOKING_STATUSES = {'pending','confirmed','cancelled','completed'}
+
+def require_cloud(token):
+    if not token:
+        raise PermissionError('Sign in to your EasyPilot workspace before managing bookings.')
+    if not (SUPABASE_URL and SUPABASE_KEY):
+        raise RuntimeError('Supabase is not configured.')
+
+def user_services(token):
+    return supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,public_booking_enabled,public_token,created_at&order=name.asc', token)
+
+def user_bookings(token):
+    return supa('ep_bookings?select=id,service_id,customer_name,customer_email,customer_phone,starts_at,ends_at,quantity,price_total,status,payment_status,notes,created_at,ep_services(name,booking_type,currency)&order=starts_at.desc&limit=500', token)
+
+def normalize_booking_datetime(value, label):
+    try:
+        dt = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+    except (TypeError, ValueError):
+        raise ValueError(label + ' must be a valid date and time.')
+    if dt.tzinfo is None:
+        raise ValueError(label + ' must include a timezone.')
+    return dt.astimezone(timezone.utc).isoformat()
+
+def create_service(body, token):
+    name = str(body.get('name', '')).strip()
+    booking_type = str(body.get('booking_type', 'appointment')).strip().lower()
+    description = str(body.get('description', '')).strip()
+    currency = str(body.get('currency', 'INR')).strip().upper()
+    try:
+        duration = int(body.get('duration_minutes', 60))
+        capacity = int(body.get('capacity', 1))
+        price = float(body.get('price', 0))
+    except (TypeError, ValueError):
+        raise ValueError('Duration, capacity and price must be valid numbers.')
+    if not name or len(name) > 120:
+        raise ValueError('Enter a service or resource name (maximum 120 characters).')
+    if booking_type not in BOOKING_TYPES:
+        raise ValueError('Choose a valid booking type.')
+    if len(description) > 1000:
+        raise ValueError('Description must be 1,000 characters or fewer.')
+    if duration < 1 or duration > 43200:
+        raise ValueError('Duration must be between 1 and 43,200 minutes.')
+    if capacity < 1 or capacity > 100000:
+        raise ValueError('Capacity must be between 1 and 100,000.')
+    if not math.isfinite(price) or price < 0 or price > 999999999:
+        raise ValueError('Price must be a valid non-negative amount.')
+    if not re.fullmatch(r'[A-Z]{3}', currency):
+        raise ValueError('Currency must be a three-letter code, such as INR or USD.')
+    rows = supa('ep_services?select=id,name,booking_type,description,duration_minutes,price,currency,capacity,is_active,created_at',
+                token, 'POST',
+                {'name':name,'booking_type':booking_type,'description':description,
+                 'duration_minutes':duration,'price':price,'currency':currency,'capacity':capacity,'public_booking_enabled':bool(body.get('public_booking_enabled', False))},
+                {'Prefer':'return=representation'})
+    if not rows:
+        raise RuntimeError('Supabase did not return the new service.')
+    return rows[0]
+
+def create_booking(body, token):
+    try:
+        service_id = int(body.get('service_id'))
+        quantity = int(body.get('quantity', 1))
+    except (TypeError, ValueError):
+        raise ValueError('Choose a service and enter a valid quantity.')
+    customer_name = str(body.get('customer_name', '')).strip()
+    customer_email = str(body.get('customer_email', '')).strip()
+    customer_phone = str(body.get('customer_phone', '')).strip()
+    notes = str(body.get('notes', '')).strip()
+    starts_at = normalize_booking_datetime(body.get('starts_at'), 'Start')
+    ends_at = normalize_booking_datetime(body.get('ends_at'), 'End')
+    if not customer_name or len(customer_name) > 160:
+        raise ValueError('Customer name is required (maximum 160 characters).')
+    if len(customer_email) > 254 or (customer_email and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', customer_email)):
+        raise ValueError('Enter a valid customer email address.')
+    if len(customer_phone) > 40:
+        raise ValueError('Phone number must be 40 characters or fewer.')
+    if len(notes) > 2000:
+        raise ValueError('Notes must be 2,000 characters or fewer.')
+    if quantity < 1 or quantity > 100000:
+        raise ValueError('Quantity must be between 1 and 100,000.')
+    if datetime.fromisoformat(ends_at) <= datetime.fromisoformat(starts_at):
+        raise ValueError('End time must be after start time.')
+    created = supa('rpc/ep_create_booking', token, 'POST', {
+        'p_service_id':service_id,
+        'p_customer_name':customer_name,
+        'p_customer_email':customer_email or None,
+        'p_customer_phone':customer_phone or None,
+        'p_starts_at':starts_at,
+        'p_ends_at':ends_at,
+        'p_quantity':quantity,
+        'p_notes':notes or None
+    })
+    if not created:
+        raise RuntimeError('Supabase did not return the booking.')
+    return created
+
+def update_booking_status(body, token):
+    try:
+        booking_id = int(body.get('booking_id'))
+    except (TypeError, ValueError):
+        raise ValueError('A valid booking ID is required.')
+    status = str(body.get('status', '')).strip().lower()
+    if status not in BOOKING_STATUSES:
+        raise ValueError('Choose a valid booking status.')
+    result = supa('rpc/ep_update_booking_status', token, 'POST',
+                  {'p_booking_id':booking_id,'p_status':status})
+    if not result:
+        raise RuntimeError('Supabase did not return the updated booking.')
+    return result
+
+
+
+def supa_public(path, body=None):
+    """Call a narrowly scoped public RPC using only the publishable API key."""
+    if not (SUPABASE_URL and SUPABASE_KEY):
+        raise RuntimeError('Supabase is not configured.')
+    data=json.dumps(body).encode() if body is not None else None
+    public_headers={'Content-Type':'application/json','apikey':SUPABASE_KEY}
+    # Legacy anon keys are JWTs; newer sb_publishable keys must stay in apikey only.
+    if SUPABASE_KEY.startswith('eyJ'):
+        public_headers['Authorization']='Bearer '+SUPABASE_KEY
+    req=Request(SUPABASE_URL+'/rest/v1/'+path,data=data,method='POST' if body is not None else 'GET',
+                headers=public_headers)
+    try:
+        with urlopen(req,timeout=20) as resp:
+            raw=resp.read().decode(errors='replace')
+            return json.loads(raw) if raw else None
+    except HTTPError as e:
+        raise RuntimeError(f'Supabase public booking error {e.code}: {e.read().decode(errors="replace")[:1000]}')
+    except URLError as e:
+        raise RuntimeError(f'Supabase connection error: {e.reason}')
+
+def supa_admin(path, method='PATCH', body=None, extra=None):
+    """Server-only service-role access. Never return this credential to the browser."""
+    if not (SUPABASE_URL and SUPABASE_KEY and SUPABASE_SERVER_KEY):
+        raise RuntimeError('Set SUPABASE_SECRET_KEY (recommended) or SUPABASE_SERVICE_ROLE_KEY in the server environment to enable verified Stripe webhooks.')
+    headers={'Content-Type':'application/json'}
+    if SUPABASE_SERVER_KEY.startswith('sb_secret_'):
+        headers['apikey']=SUPABASE_SERVER_KEY
+    else:
+        headers['apikey']=SUPABASE_KEY
+        headers['Authorization']='Bearer '+SUPABASE_SERVER_KEY
+    headers.update(extra or {})
+    data=json.dumps(body).encode() if body is not None else None
+    req=Request(SUPABASE_URL+'/rest/v1/'+path,data=data,method=method,headers=headers)
+    try:
+        with urlopen(req,timeout=20) as resp:
+            raw=resp.read().decode(errors='replace')
+            return json.loads(raw) if raw else []
+    except HTTPError as e:
+        raise RuntimeError(f'Supabase admin update error {e.code}: {e.read().decode(errors="replace")[:1000]}')
+    except URLError as e:
+        raise RuntimeError(f'Supabase connection error: {e.reason}')
+
+def valid_public_token(value):
+    try:
+        return str(uuid.UUID(str(value)))
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError('Invalid or missing public booking link.')
+
+def send_booking_email(to_email, subject, body):
+    if not EMAIL_CONFIGURED or not to_email:
+        return False
+    msg=EmailMessage()
+    msg['Subject']=subject
+    msg['From']=EMAIL_FROM
+    msg['To']=to_email
+    msg.set_content(body)
+    try:
+        with smtplib.SMTP(SMTP_HOST,SMTP_PORT,timeout=15) as smtp:
+            if SMTP_USE_TLS:
+                smtp.starttls()
+            smtp.login(SMTP_USERNAME,SMTP_PASSWORD)
+            smtp.send_message(msg)
+        return True
+    except Exception as e:
+        print('[EasyPilot email] Delivery failed:', str(e)[:300])
+        return False
+
+def _stripe_minor_amount(amount, currency):
+    zero_decimal={'bif','clp','djf','gnf','jpy','kmf','krw','mga','pyg','rwf','ugx','vnd','vuv','xaf','xof','xpf'}
+    factor=1 if currency.lower() in zero_decimal else 100
+    result=int(round(float(amount)*factor))
+    if result <= 0:
+        raise ValueError('Online payment amount must be greater than zero.')
+    return result
+
+def create_stripe_checkout(booking, service, public_token):
+    if not STRIPE_CONFIGURED:
+        return None
+    base=PUBLIC_APP_URL
+    if not base or not base.startswith(('https://','http://localhost','http://127.0.0.1')):
+        raise RuntimeError('PUBLIC_APP_URL must use HTTPS outside local development.')
+    currency=str(service.get('currency','INR')).lower()
+    amount=_stripe_minor_amount(booking.get('price_total',0),currency)
+    token=valid_public_token(public_token)
+    params={
+        'mode':'payment',
+        'success_url':base+'/?book='+token+'&payment=success&session_id={CHECKOUT_SESSION_ID}',
+        'cancel_url':base+'/?book='+token+'&payment=cancel',
+        'client_reference_id':str(booking.get('id')),
+        'customer_email':booking.get('customer_email') or '',
+        'expires_at':str(int(time.time())+1800),
+        'line_items[0][price_data][currency]':currency,
+        'line_items[0][price_data][unit_amount]':str(amount),
+        'line_items[0][price_data][product_data][name]':str(service.get('name','EasyPilot booking'))[:120],
+        'line_items[0][quantity]':'1',
+        'metadata[booking_id]':str(booking.get('id')),
+    }
+    params={k:v for k,v in params.items() if v!=''}
+    req=Request('https://api.stripe.com/v1/checkout/sessions',data=urlencode(params).encode(),method='POST',
+                headers={'Authorization':'Bearer '+STRIPE_SECRET_KEY,
+                         'Content-Type':'application/x-www-form-urlencoded',
+                         'Idempotency-Key':'easypilot-booking-'+str(booking.get('id'))})
+    try:
+        with urlopen(req,timeout=25) as resp:
+            data=json.loads(resp.read().decode())
+    except HTTPError as e:
+        raise RuntimeError('Stripe Checkout error: '+e.read().decode(errors='replace')[:900])
+    except URLError as e:
+        raise RuntimeError('Could not reach Stripe: '+str(e.reason))
+    if not data.get('id') or not data.get('url'):
+        raise RuntimeError('Stripe did not return a Checkout URL.')
+    return data
+
+def verify_stripe_signature(payload, header):
+    if not STRIPE_WEBHOOK_SECRET:
+        raise RuntimeError('Stripe webhook secret is not configured.')
+    timestamp=None; signatures=[]
+    for part in (header or '').split(','):
+        key,sep,value=part.strip().partition('=')
+        if not sep:
+            continue
+        if key=='t':
+            try: timestamp=int(value)
+            except ValueError: timestamp=None
+        elif key=='v1':
+            signatures.append(value)
+    if timestamp is None or not signatures or abs(time.time()-timestamp)>300:
+        raise ValueError('Invalid or expired Stripe signature.')
+    signed=str(timestamp).encode()+b'.'+payload
+    expected=hmac.new(STRIPE_WEBHOOK_SECRET.encode(),signed,hashlib.sha256).hexdigest()
+    if not any(hmac.compare_digest(expected,sig) for sig in signatures):
+        raise ValueError('Stripe signature verification failed.')
+    return json.loads(payload.decode('utf-8'))
+
+def process_stripe_webhook(payload, signature):
+    event=verify_stripe_signature(payload,signature)
+    kind=event.get('type','')
+    obj=event.get('data',{}).get('object',{})
+    if kind not in {'checkout.session.completed','checkout.session.async_payment_succeeded','checkout.session.expired','checkout.session.async_payment_failed'}:
+        return {'received':True,'ignored':True,'event_type':kind}
+    if not STRIPE_CONFIGURED:
+        raise RuntimeError('Stripe webhooks require Stripe keys and SUPABASE_SERVICE_ROLE_KEY on the server.')
+    session_id=str(obj.get('id',''))
+    booking_id=str(obj.get('metadata',{}).get('booking_id',''))
+    if not session_id or not booking_id.isdigit():
+        raise ValueError('Stripe event is missing EasyPilot booking metadata.')
+    if kind in {'checkout.session.completed','checkout.session.async_payment_succeeded'}:
+        if obj.get('payment_status')!='paid':
+            return {'received':True,'ignored':True,'reason':'Checkout session is not paid.'}
+        changes={'payment_status':'paid','status':'confirmed','stripe_payment_intent':obj.get('payment_intent')}
+    elif kind=='checkout.session.expired':
+        changes={'payment_status':'expired','status':'cancelled'}
+    else:
+        changes={'payment_status':'failed','status':'cancelled'}
+    rows=supa_admin('ep_bookings?id=eq.'+booking_id+'&stripe_session_id=eq.'+session_id,
+                     'PATCH',changes,{'Prefer':'return=representation'})
+    if not rows:
+        raise RuntimeError('No matching EasyPilot booking was found for this Stripe event.')
+    booking=rows[0]
+    service_rows=supa_admin('ep_services?id=eq.'+str(booking['service_id'])+'&select=name',
+                             'GET',None)
+    service_name=service_rows[0]['name'] if service_rows else 'your booking'
+    if booking.get('status')=='confirmed':
+        send_booking_email(booking.get('customer_email'),'Booking payment received',
+            'Your payment was received and your booking is confirmed.\\n\\nBooking: '+str(booking['id'])+
+            '\\nService: '+service_name+'\\nStart: '+str(booking['starts_at']))
+    elif booking.get('status')=='cancelled':
+        send_booking_email(booking.get('customer_email'),'Booking payment not completed',
+            'Your payment was not completed before the Checkout session expired. The booking has been released.')
+    return {'received':True,'booking_id':booking['id'],'payment_status':booking.get('payment_status')}
+
+def create_public_booking(body):
+    public_token=valid_public_token(body.get('token'))
+    service=supa_public('rpc/ep_get_public_service',{'p_public_token':public_token})
+    if not service:
+        raise ValueError('This booking page is unavailable or disabled.')
+    customer_name=str(body.get('customer_name','')).strip()
+    customer_email=str(body.get('customer_email','')).strip()
+    customer_phone=str(body.get('customer_phone','')).strip()
+    notes=str(body.get('notes','')).strip()
+    if not customer_name or len(customer_name)>160:
+        raise ValueError('Enter your name (maximum 160 characters).')
+    if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',customer_email) or len(customer_email)>254:
+        raise ValueError('Enter a valid email address.')
+    if len(customer_phone)>40 or len(notes)>2000:
+        raise ValueError('Phone or notes field is too long.')
+    try: quantity=int(body.get('quantity',1))
+    except (TypeError,ValueError): raise ValueError('Quantity must be a whole number.')
+    starts_at=normalize_booking_datetime(body.get('starts_at'),'Start')
+    ends_at=normalize_booking_datetime(body.get('ends_at'),'End')
+    start_dt=datetime.fromisoformat(starts_at); end_dt=datetime.fromisoformat(ends_at)
+    if start_dt<=datetime.now(timezone.utc):
+        raise ValueError('Choose a future date and time.')
+    duration=round((end_dt-start_dt).total_seconds()/60)
+    if duration!=int(service.get('duration_minutes',60)):
+        raise ValueError('The selected time range does not match this service duration.')
+    result=supa_public('rpc/ep_create_public_booking',{
+        'p_public_token':public_token,'p_customer_name':customer_name,'p_customer_email':customer_email,
+        'p_customer_phone':customer_phone or None,'p_starts_at':starts_at,'p_ends_at':ends_at,
+        'p_quantity':quantity,'p_notes':notes or None
+    })
+    if not isinstance(result,dict) or not result.get('id'):
+        raise RuntimeError('Supabase did not return the new booking.')
+    checkout=None
+    if float(result.get('price_total',0) or 0)>0 and STRIPE_CONFIGURED:
+        try:
+            checkout=create_stripe_checkout(result,service,public_token)
+            supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
+                       {'stripe_session_id':checkout['id']},{'Prefer':'return=minimal'})
+        except Exception:
+            try:
+                supa_admin('ep_bookings?id=eq.'+str(result['id']),'PATCH',
+                           {'status':'cancelled','payment_status':'failed'},{'Prefer':'return=minimal'})
+            except Exception as cleanup_error:
+                print('[EasyPilot] Could not release failed Checkout booking:',str(cleanup_error)[:300])
+            raise
+    start_text=str(result.get('starts_at',starts_at))
+    if checkout:
+        body_text='Your booking request has been received. Complete payment to confirm it.\\n\\nService: '+service['name']+'\\nStart: '+start_text+'\\nPayment: '+checkout['url']
+    else:
+        body_text='Your booking request has been received and is awaiting business confirmation.\\n\\nService: '+service['name']+'\\nStart: '+start_text
+    email_sent=send_booking_email(customer_email,'EasyPilot booking request received',body_text)
+    return {'booking_reference':result['id'],'status':'pending','payment_required':float(result.get('price_total',0) or 0)>0,
+            'payment_configured':bool(checkout),'checkout_url':checkout.get('url') if checkout else None,
+            'email_sent':email_sent,'message':'Complete payment to confirm your booking.' if checkout else 'Your request is pending business confirmation.'}
+
+def booking_analytics(token):
+    return supa('rpc/ep_booking_analytics',token,'POST',{})
+
+
+
 class Handler(SimpleHTTPRequestHandler):
     def send_json(self,status,payload):
         raw=json.dumps(payload,ensure_ascii=False).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(raw)
@@ -185,25 +549,73 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             token=token_from(self.headers)
             if path=='/api/config':
-                self.send_json(200,{'ok':True,'supabase_configured':bool(SUPABASE_URL and SUPABASE_KEY),'supabase_url':SUPABASE_URL,'supabase_publishable_key':SUPABASE_KEY,'model':MODEL,'gemini_configured':bool(API_KEY)}); return
+                self.send_json(200,{'ok':True,'supabase_configured':bool(SUPABASE_URL and SUPABASE_KEY),'supabase_url':SUPABASE_URL,'supabase_publishable_key':SUPABASE_KEY,'model':MODEL,'gemini_configured':bool(API_KEY),'email_configured':EMAIL_CONFIGURED,'stripe_configured':STRIPE_CONFIGURED}); return
             if path=='/api/health':
                 cloud=False; runs=local_runs()
                 if token and SUPABASE_URL and SUPABASE_KEY:
                     cloud=True; runs=user_runs(token)
                 self.send_json(200,{'ok':True,'cloud':cloud,'gemini':bool(API_KEY),'model':MODEL,'runs':len(runs)}); return
+            if path=='/api/public/service':
+                qs=parse_qs(urlsplit(self.path).query)
+                public_token=valid_public_token(qs.get('token',[''])[0])
+                service=supa_public('rpc/ep_get_public_service',{'p_public_token':public_token})
+                if not service: raise ValueError('This booking page is unavailable or disabled.')
+                self.send_json(200,{'ok':True,'service':service}); return
+            if path=='/api/booking/analytics':
+                require_cloud(token)
+                self.send_json(200,{'ok':True,'analytics':booking_analytics(token)}); return
+            if path=='/api/services':
+                require_cloud(token)
+                self.send_json(200,{'ok':True,'services':user_services(token)}); return
+            if path=='/api/bookings':
+                require_cloud(token)
+                self.send_json(200,{'ok':True,'bookings':user_bookings(token)}); return
             if path=='/api/templates': self.send_json(200,{'ok':True,'templates':TEMPLATES}); return
             if path=='/api/runs':
                 data=user_runs(token) if token and SUPABASE_URL and SUPABASE_KEY else local_runs(); self.send_json(200,{'ok':True,'runs':data}); return
             if path=='/api/tasks':
                 data=user_tasks(token) if token and SUPABASE_URL and SUPABASE_KEY else local_tasks(); self.send_json(200,{'ok':True,'tasks':data}); return
             super().do_GET()
+        except PermissionError as e: self.send_json(401,{'error':str(e)})
+        except ValueError as e: self.send_json(400,{'error':str(e)})
         except Exception as e: self.send_json(500,{'error':str(e)})
     def do_POST(self):
         path=self.path.split('?',1)[0]
-        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle'}
+        allowed={'/api/analyze','/api/analyze-file','/api/approve','/api/tasks/toggle','/api/services','/api/bookings','/api/bookings/status','/api/services/public','/api/public/bookings','/api/stripe/webhook'}
         if path not in allowed: self.send_json(404,{'error':'Not found'}); return
         try:
-            body=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()); token=token_from(self.headers)
+            raw_body=self.rfile.read(int(self.headers.get('Content-Length','0')))
+            if path=='/api/stripe/webhook':
+                result=process_stripe_webhook(raw_body,self.headers.get('Stripe-Signature',''))
+                self.send_json(200,result); return
+            body=json.loads(raw_body.decode() or '{}'); token=token_from(self.headers)
+            if path=='/api/public/bookings':
+                result=create_public_booking(body)
+                self.send_json(201,{'ok':True,**result}); return
+            if path in {'/api/services','/api/bookings','/api/bookings/status','/api/services/public'}:
+                require_cloud(token)
+                if path=='/api/services':
+                    service=create_service(body,token)
+                    self.send_json(201,{'ok':True,'service':service}); return
+                if path=='/api/services/public':
+                    try: service_id=int(body.get('service_id'))
+                    except (TypeError,ValueError): raise ValueError('A valid service ID is required.')
+                    enabled=bool(body.get('enabled'))
+                    rows=supa('ep_services?id=eq.'+str(service_id)+'&select=id,name,public_booking_enabled,public_token',token,'PATCH',
+                              {'public_booking_enabled':enabled},{'Prefer':'return=representation'})
+                    if not rows: raise RuntimeError('Service not found.')
+                    self.send_json(200,{'ok':True,'service':rows[0]}); return
+                if path=='/api/bookings':
+                    booking=create_booking(body,token)
+                    self.send_json(201,{'ok':True,'booking':booking}); return
+                booking=update_booking_status(body,token)
+                details=supa('ep_bookings?id=eq.'+str(booking.get('id'))+'&select=customer_email,starts_at,customer_name,service_id',token)
+                if details and details[0].get('customer_email'):
+                    svc=supa('ep_services?id=eq.'+str(details[0]['service_id'])+'&select=name',token)
+                    send_booking_email(details[0]['customer_email'],'Booking '+booking.get('status','updated'),
+                        'Your booking status is now '+booking.get('status','updated')+'.\nService: '+(svc[0]['name'] if svc else 'EasyPilot booking')+
+                        '\nStart: '+str(details[0].get('starts_at','')))
+                self.send_json(200,{'ok':True,'booking':booking}); return
             if path=='/api/approve':
                 result=body.get('analysis') or {}; filename=str(body.get('filename','Pasted text'))
                 if not result: raise RuntimeError('No analysis supplied for approval.')
@@ -230,5 +642,8 @@ os.chdir(ROOT)
 print(f'EasyPilot Customer v4 running on {HOST}:{PORT}')
 print(f'Gemini configured: {bool(API_KEY)}')
 print(f'Supabase configured: {bool(SUPABASE_URL and SUPABASE_KEY)}')
+print(f'Email configured: {EMAIL_CONFIGURED}')
+print(f'Stripe configured: {STRIPE_CONFIGURED}')
 print('Open http://localhost:3000 in Chrome. Keep this terminal open.')
-ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
+if __name__ == '__main__':
+    ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
