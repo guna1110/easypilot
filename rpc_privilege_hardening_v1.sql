@@ -15,7 +15,7 @@ grant execute on function public.ep_cancel_public_booking(uuid)
 -- This RPC intentionally exposes a limited public service card to public booking pages.
 -- Make that endpoint explicitly anonymous-only rather than inheriting PUBLIC execute.
 revoke all on function public.ep_get_public_service(uuid)
-  from public, authenticated;
+  from public, anon, authenticated;
 grant execute on function public.ep_get_public_service(uuid)
   to anon;
 
