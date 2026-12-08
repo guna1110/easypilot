@@ -938,15 +938,32 @@ def create_public_booking(body, remote_ip=''):
     idempotency_hash=hashlib.sha256(idempotency_key.encode('utf-8')).hexdigest()
     raw_management_token=secrets.token_urlsafe(32)
     management_hash=hashlib.sha256(raw_management_token.encode('utf-8')).hexdigest()
-    management_url=_booking_manage_url(raw_management_token)
-    result=supa_public('rpc/ep_create_public_booking',{
+    new_rpc_payload={
         'p_public_token':public_token,'p_customer_name':customer_name,'p_customer_email':customer_email,
         'p_customer_phone':customer_phone or None,'p_starts_at':starts_at,'p_ends_at':ends_at,
         'p_quantity':quantity,'p_notes':notes or None,
         'p_privacy_notice_version':privacy_version,'p_privacy_acknowledged':True,
         'p_idempotency_key_hash':idempotency_hash,'p_request_fingerprint':fingerprint,
         'p_management_token_hash':management_hash
-    })
+    }
+    try:
+        management_url=_booking_manage_url(raw_management_token)
+        result=supa_public('rpc/ep_create_public_booking',new_rpc_payload)
+        customer_self_service_enabled=True
+    except RuntimeError as error:
+        message=str(error).lower()
+        missing_v5_rpc=('ep_create_public_booking' in message and (
+            'pgrst202' in message or 'could not find the function' in message or 'does not exist' in message
+        ))
+        if not missing_v5_rpc:
+            raise
+        # Keep public booking creation live during deployment. Until the V5
+        # migration is installed, legacy RPC bookings do not have a manage link.
+        legacy_payload={k:v for k,v in new_rpc_payload.items()
+                        if k not in {'p_idempotency_key_hash','p_request_fingerprint','p_management_token_hash'}}
+        result=supa_public('rpc/ep_create_public_booking',legacy_payload)
+        management_url=''
+        customer_self_service_enabled=False
     if not isinstance(result,dict) or not result.get('id'):
         raise RuntimeError('Supabase did not return the new booking.')
     checkout=None
@@ -976,11 +993,12 @@ def create_public_booking(body, remote_ip=''):
     if checkout_url:
         body_text=('Your booking request has been received. Complete payment to confirm it.\n\n'
                    +'Service: '+service['name']+'\nStart: '+start_text+'\nPayment: '+checkout_url
-                   +'\nManage your booking: '+management_url)
+                   +(('\nManage your booking: '+management_url) if customer_self_service_enabled else ''))
     else:
         body_text=('Your booking request has been received and is awaiting business confirmation.\n\n'
                    +'Service: '+service['name']+'\nStart: '+start_text
-                   +'\nManage or cancel this booking: '+management_url)
+                   +(('\nManage or cancel this booking: '+management_url) if customer_self_service_enabled else
+                     '\nContact the business to change this booking.'))
     email_sent=send_booking_email(customer_email,'EasyPilot booking request received',body_text)
     business_email_sent=send_booking_email(
         service.get('support_email',''),'New booking request: '+str(service.get('name','EasyPilot booking')),
@@ -991,7 +1009,8 @@ def create_public_booking(body, remote_ip=''):
             'payment_required':float(result.get('price_total',0) or 0)>0,
             'payment_configured':bool(checkout_url),'payment_provider':provider,
             'checkout_url':checkout_url,'email_sent':email_sent,
-            'business_email_sent':business_email_sent,'management_url':management_url,
+            'business_email_sent':business_email_sent,'management_url':management_url or None,
+            'customer_self_service_enabled':customer_self_service_enabled,
             'idempotent_replay':bool(result.get('idempotent_replay')),
             'message':'Complete payment to confirm your booking.' if checkout_url else 'Your request is pending business confirmation.'}
 
