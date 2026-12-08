@@ -47,4 +47,17 @@ The booking module supports workspace-managed appointments, reservations, events
 4. Create bookings with customer details, quantity and start/end times. Supabase checks overlapping bookings atomically against the resource capacity.
 5. Confirm, complete or cancel bookings from the workspace.
 
-V1 is a staff-managed booking system. Public self-service booking links, payment collection, calendar sync and automatic email/SMS reminders are not included yet. Continue to use test customer data until access, privacy, backups and deployment are reviewed.
+V1 is a staff-managed booking system. The V2 migration adds public customer booking links, optional SMTP email, optional Stripe Checkout, payment webhooks and workspace booking analytics.
+
+## Booking V2 setup
+1. Run `booking_schema_v2.sql` after `booking_schema.sql` in Supabase SQL Editor.
+2. Sign in to EasyPilot and open **Bookings**.
+3. Enable a public booking page for a service, then copy its shareable link.
+4. Customers can submit a booking request without a workspace account. Public requests start as **Pending**. The business confirms them from the workspace.
+5. Optional email: set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, and `EMAIL_FROM`.
+6. Optional Stripe: set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`, and `PUBLIC_APP_URL`. Register `/api/stripe/webhook` as the Stripe webhook endpoint and subscribe to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`, and `checkout.session.async_payment_failed`.
+7. The service-role key is server-only. Never put it in a browser, text file served by the app, or GitHub.
+
+Paid public bookings stay pending/unpaid until the signed Stripe webhook verifies payment. Without Stripe configuration, paid bookings are still accepted as pending for manual/offline payment and business confirmation. Without SMTP configuration, no email is sent. Calendar sync, SMS/WhatsApp reminders, CAPTCHA/advanced anti-abuse, refunds, tax invoicing and automated recurring availability are future work.
+
+Use test customer data until the production privacy, data-retention, access, backups, rate-limiting and deployment checks are completed.
