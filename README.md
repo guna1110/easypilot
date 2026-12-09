@@ -11,7 +11,26 @@ The graphic above is an illustrative workflow mockup, not a screenshot of a live
 
 ### Workflow diagram
 
-![EasyPilot workflow](docs/assets/easypilot-workflow.svg)
+The main workflow below is rendered directly by GitHub (rather than relying on the SVG preview):
+
+```mermaid
+flowchart TD
+    A["Choose workflow template"] --> B{"Provide input"}
+    B --> C["Upload PDF, DOCX, TXT, MD, CSV or JSON (max 8 MB)"]
+    B --> D["Enter structured text"]
+    C --> E["Run EasyPilot AI"]
+    D --> E
+    E --> F["Gemini analyzes input"]
+    F --> G["Review extracted information"]
+    G --> H{"Approve?"}
+    H -->|No| I["Edit or correct suggestions"]
+    I --> G
+    H -->|Yes| J["Approve and create tasks"]
+    J --> K["Track in Tasks"]
+    J --> L["Review Records and History"]
+```
+
+For the expanded booking, support-ticket and workspace-persistence diagrams, see [the complete workflow guide](docs/EASYPILOT_WORKFLOWS.md).
 
 ## What it adds
 - Customer workspace UI
