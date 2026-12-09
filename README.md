@@ -2,6 +2,13 @@
 
 This is the next revenue-focused layer after Product v3.
 
+## Visual product sample
+
+![EasyPilot conceptual product preview](docs/assets/easypilot-showcase.svg)
+
+The graphic above is an illustrative workflow mockup, not a screenshot of a live customer account. It communicates the human-reviewed flow: document intake → AI analysis → review/edit suggestions → approve and create tasks. AI output should be checked by a person before operational use.
+
+
 ## What it adds
 - Customer workspace UI
 - Optional Supabase email/password auth
